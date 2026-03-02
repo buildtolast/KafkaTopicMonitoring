@@ -307,6 +307,117 @@ pub fn build_topology(
         }
     }
 
+    // --- 6. Distribute topic-level JMX rates to edges ---
+    //
+    // Per-client JMX Produce/Fetch MBeans only exist when quotas are configured.
+    // In standard dev setups they are absent, leaving edge messages_per_sec at 0.
+    // Fall back to distributing topic-level aggregate rates (BrokerTopicMetrics)
+    // across connected edges so the Sankey visualization shows throughput.
+    for topic in &kafka_snapshot.topics {
+        let topic_rates = match jmx_metrics.topic_rates.get(&topic.name) {
+            Some(r) => r,
+            None => continue,
+        };
+        let topic_id = format!("topic:{}", topic.name);
+
+        // Produce edges (App → Topic): split messages_in among producers
+        if topic_rates.messages_in_per_sec > 0.0 {
+            let produce_indices: Vec<usize> = edges
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    e.target == topic_id && e.direction == FlowDirection::Produce
+                })
+                .map(|(i, _)| i)
+                .collect();
+
+            // Only distribute if no edge already has per-client JMX rates
+            let has_jmx = produce_indices
+                .iter()
+                .any(|&i| edges[i].metrics.messages_per_sec > 0.0);
+
+            if !has_jmx && !produce_indices.is_empty() {
+                let n = produce_indices.len() as f64;
+                let msg_rate = topic_rates.messages_in_per_sec / n;
+                let byte_rate = topic_rates.bytes_in_per_sec / n;
+                for &i in &produce_indices {
+                    edges[i].metrics.messages_per_sec = msg_rate;
+                    edges[i].metrics.bytes_per_sec = byte_rate;
+                }
+            }
+        }
+
+        // Consume edges (Topic → App): distribute evenly across consumers.
+        // Each consumer group reads all messages, but we split evenly for
+        // visual balance in the Sankey flow diagram.
+        if topic_rates.messages_in_per_sec > 0.0 {
+            let consume_indices: Vec<usize> = edges
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    e.source == topic_id && e.direction == FlowDirection::Consume
+                })
+                .map(|(i, _)| i)
+                .collect();
+
+            let has_jmx = consume_indices
+                .iter()
+                .any(|&i| edges[i].metrics.messages_per_sec > 0.0);
+
+            if !has_jmx && !consume_indices.is_empty() {
+                let n = consume_indices.len() as f64;
+                let msg_rate = topic_rates.messages_in_per_sec / n;
+                let byte_rate = if topic_rates.bytes_out_per_sec > 0.0 {
+                    topic_rates.bytes_out_per_sec / n
+                } else {
+                    topic_rates.bytes_in_per_sec / n
+                };
+                for &i in &consume_indices {
+                    edges[i].metrics.messages_per_sec = msg_rate;
+                    edges[i].metrics.bytes_per_sec = byte_rate;
+                }
+            }
+        }
+    }
+
+    // --- 7. Recompute app-level aggregate rates from edges ---
+    //
+    // Now that edges carry topic-level rates, update each app node's
+    // total_produce_rate and total_consume_rate to reflect them.
+    for node in &mut nodes {
+        if node.kind != NodeKind::App {
+            continue;
+        }
+        let produce_rate: f64 = edges
+            .iter()
+            .filter(|e| e.source == node.id && e.direction == FlowDirection::Produce)
+            .map(|e| e.metrics.messages_per_sec)
+            .sum();
+        let consume_rate: f64 = edges
+            .iter()
+            .filter(|e| e.target == node.id && e.direction == FlowDirection::Consume)
+            .map(|e| e.metrics.messages_per_sec)
+            .sum();
+
+        if produce_rate > 0.0 {
+            node.metadata.total_produce_rate = Some(produce_rate);
+        }
+        if consume_rate > 0.0 {
+            node.metadata.total_consume_rate = Some(consume_rate);
+        }
+    }
+
+    // --- 8. Sort for deterministic output ---
+    //
+    // HashMap iteration order is non-deterministic. Sort nodes and edges
+    // by ID so the API response is stable across refreshes.
+    nodes.sort_by(|a, b| a.id.cmp(&b.id));
+    edges.sort_by(|a, b| {
+        a.source
+            .cmp(&b.source)
+            .then_with(|| a.target.cmp(&b.target))
+    });
+
     TopologyGraph { nodes, edges }
 }
 
@@ -442,5 +553,91 @@ mod tests {
         let graph = build_topology(&snapshot, &jmx, &mappings);
         assert!(graph.nodes.is_empty());
         assert!(graph.edges.is_empty());
+    }
+
+    #[test]
+    fn test_topic_jmx_rates_distributed_to_edges() {
+        use crate::models::{
+            AppIdentity, AppMapping, MappingPatterns, TopicRates,
+        };
+
+        let snapshot = make_snapshot();
+
+        // Provide topic-level JMX rates (but NO per-client rates)
+        let mut jmx = JmxMetrics::default();
+        jmx.topic_rates.insert(
+            "orders".to_string(),
+            TopicRates {
+                messages_in_per_sec: 500.0,
+                bytes_in_per_sec: 50000.0,
+                bytes_out_per_sec: 48000.0,
+            },
+        );
+
+        // Mapping declares that order-svc-* produces to "orders"
+        let mappings = AppMappingConfig {
+            mappings: vec![AppMapping {
+                patterns: MappingPatterns {
+                    client_id: Some("order-svc-*".to_string()),
+                    group_id: None,
+                    principal: None,
+                },
+                application: AppIdentity {
+                    name: "Order Service".to_string(),
+                    team: None,
+                    color: None,
+                    produce_topics: vec!["orders".to_string()],
+                },
+            }],
+        };
+
+        let graph = build_topology(&snapshot, &jmx, &mappings);
+
+        // Produce edge (Order Service → orders) should carry topic rate
+        let produce_edges: Vec<_> = graph
+            .edges
+            .iter()
+            .filter(|e| {
+                e.target.contains("orders") && e.direction == FlowDirection::Produce
+            })
+            .collect();
+        assert!(!produce_edges.is_empty(), "should have produce edge to orders");
+        assert!(
+            produce_edges[0].metrics.messages_per_sec > 0.0,
+            "produce edge should have message rate from topic JMX: got {}",
+            produce_edges[0].metrics.messages_per_sec
+        );
+        assert_eq!(produce_edges[0].metrics.messages_per_sec, 500.0);
+        assert_eq!(produce_edges[0].metrics.bytes_per_sec, 50000.0);
+
+        // Consume edge (orders → Order Service) should carry topic rate
+        let consume_edges: Vec<_> = graph
+            .edges
+            .iter()
+            .filter(|e| {
+                e.source.contains("orders") && e.direction == FlowDirection::Consume
+            })
+            .collect();
+        assert!(!consume_edges.is_empty(), "should have consume edge from orders");
+        assert!(
+            consume_edges[0].metrics.messages_per_sec > 0.0,
+            "consume edge should have message rate from topic JMX: got {}",
+            consume_edges[0].metrics.messages_per_sec
+        );
+
+        // App node should have aggregate rates set
+        let app_node = graph
+            .nodes
+            .iter()
+            .find(|n| n.kind == NodeKind::App && n.label == "Order Service")
+            .expect("Order Service app node should exist");
+        assert!(
+            app_node.metadata.total_produce_rate.is_some(),
+            "app should have total_produce_rate"
+        );
+        assert!(
+            app_node.metadata.total_consume_rate.is_some(),
+            "app should have total_consume_rate"
+        );
     }
 }

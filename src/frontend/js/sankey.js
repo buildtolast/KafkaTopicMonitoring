@@ -10,6 +10,22 @@ var Sankey = (function() {
   var CW = 150, CH = 58;   // app card size
   var TW = 145, TH = 62;   // topic node size
 
+  // Strip node-ID prefix for display labels
+  function stripPrefix(id) {
+    if (id.indexOf('topic:') === 0) return id.substring(6);
+    if (id.indexOf('app:') === 0) return id.substring(4);
+    return id;
+  }
+
+  // Truncate text to fit within maxPx at given fontSize
+  function truncSvg(str, maxPx, fontSize) {
+    var charW = fontSize * 0.62;
+    var maxChars = Math.floor(maxPx / charW);
+    if (str.length <= maxChars) return str;
+    if (maxChars <= 2) return str.charAt(0) + '\u2026';
+    return str.substring(0, maxChars - 1) + '\u2026';
+  }
+
   // Compute the minimum viewBox height so no column overlaps
   function computeHeight(nLeft, nTopics, nRight) {
     var hLeft  = PAD_T + PAD_B + nLeft   * (CH + GAP);
@@ -55,17 +71,24 @@ var Sankey = (function() {
       var isCons = consumerIds[app.id];
       if (isProd) leftApps.push(app);
       if (isCons) rightApps.push(app);
-      // Pure consumer with no producing goes to right only (already handled)
-      // Pure producer with no consuming goes to left only (already handled)
     });
+
+    // Sort all columns alphabetically for stable, deterministic positioning.
+    // Without this, HashMap iteration order in the backend causes nodes to
+    // shuffle vertically on every topology refresh.
+    var byLabel = function(a, b) { return (a.label || a.id).localeCompare(b.label || b.id); };
+    leftApps.sort(byLabel);
+    rightApps.sort(byLabel);
+    topics.sort(byLabel);
 
     // Dynamic height: grow the canvas when columns need more room
     var H = computeHeight(leftApps.length, topics.length, rightApps.length);
 
-    // Create SVG
+    // Create SVG — use xMidYMin so content aligns to top when scrolling
     var svg = svgEl('svg', {
       viewBox: '0 0 ' + W + ' ' + H,
-      preserveAspectRatio: 'xMidYMid meet',
+      width: W, height: H,
+      preserveAspectRatio: 'xMidYMin meet',
       class: 'sankey-svg'
     });
 
@@ -223,14 +246,14 @@ var Sankey = (function() {
         }));
       }
 
-      // Tiny topic-name label near endpoints
+      // Tiny topic-name label near endpoints (strip node ID prefix)
       if (e.direction === 'produce') {
-        flowGroup.appendChild(svgText(x2 - 8, y2 - 6, '\u2192 ' + e.target, {
+        flowGroup.appendChild(svgText(x2 - 8, y2 - 6, '\u2192 ' + stripPrefix(e.target), {
           'text-anchor': 'end', fill: color, 'font-size': '7', opacity: '.5',
           class: 'endpoint-label'
         }));
       } else {
-        flowGroup.appendChild(svgText(x2 - 8, y2 - 6, e.source + ' \u2192', {
+        flowGroup.appendChild(svgText(x2 - 8, y2 - 6, stripPrefix(e.source) + ' \u2192', {
           'text-anchor': 'end', fill: color, 'font-size': '7', opacity: '.5',
           class: 'endpoint-label'
         }));
@@ -264,8 +287,9 @@ var Sankey = (function() {
         'text-anchor': 'middle', fill: rbColor, 'font-size': '8', 'font-weight': '700'
       }));
 
-      // Name
-      g.appendChild(svgText(pos.l + 12, pos.t + 18, app.label || app.id, {
+      // Name — truncate to leave room for role badge
+      var prodMaxNameW = pos.w - 12 - rbW - 12;
+      g.appendChild(svgText(pos.l + 12, pos.t + 18, truncSvg(app.label || stripPrefix(app.id), prodMaxNameW, 12), {
         fill: '#e2e8f0', 'font-size': '12', 'font-weight': '600'
       }));
 
@@ -278,18 +302,24 @@ var Sankey = (function() {
         fill: '#52525b', 'font-size': '9'
       }));
 
-      // Topic color dots
+      // Topic color dots — strip prefix and clamp to card width
       var producedEdges = getProducedTopics(app.id);
       var dx = pos.l + 12;
+      var maxDx = pos.l + pos.w - 8;
       producedEdges.forEach(function(pe) {
+        if (dx > maxDx - 12) return; // no room for another dot
         var tc = topicColor(pe.target);
+        var tName = stripPrefix(pe.target);
         g.appendChild(svgEl('circle', {
           cx: dx + 4, cy: pos.t + pos.h - 8, r: 4, fill: tc, opacity: '.7'
         }));
-        g.appendChild(svgText(dx + 12, pos.t + pos.h - 5, pe.target, {
-          fill: tc, 'font-size': '7', opacity: '.6'
-        }));
-        dx += pe.target.length * 4.5 + 22;
+        var remainW = maxDx - dx - 14;
+        if (remainW > 18) {
+          g.appendChild(svgText(dx + 12, pos.t + pos.h - 5, truncSvg(tName, remainW, 7), {
+            fill: tc, 'font-size': '7', opacity: '.6'
+          }));
+        }
+        dx += Math.min(tName.length * 4.5 + 22, remainW + 14);
       });
 
       g.addEventListener('click', function() { State.selectNode(app.id); });
@@ -326,8 +356,9 @@ var Sankey = (function() {
         rx: 2, fill: c, opacity: '.5'
       }));
 
-      // Name
-      g.appendChild(svgText(pos.cx, pos.t + 20, topic.label || topic.id, {
+      // Name — truncate to fit box width (centered text)
+      var topicName = topic.label || stripPrefix(topic.id);
+      g.appendChild(svgText(pos.cx, pos.t + 20, truncSvg(topicName, pos.w - 14, 13), {
         'text-anchor': 'middle', fill: c, 'font-size': '13', 'font-weight': '700'
       }));
 
@@ -377,8 +408,9 @@ var Sankey = (function() {
         'text-anchor': 'middle', fill: rbColor, 'font-size': '8', 'font-weight': '700'
       }));
 
-      // Name
-      g.appendChild(svgText(pos.l + 12, pos.t + 18, app.label || app.id, {
+      // Name — truncate to leave room for role badge
+      var consMaxNameW = pos.w - 12 - rbW - 12;
+      g.appendChild(svgText(pos.l + 12, pos.t + 18, truncSvg(app.label || stripPrefix(app.id), consMaxNameW, 12), {
         fill: '#e2e8f0', 'font-size': '12', 'font-weight': '600'
       }));
 
@@ -391,18 +423,24 @@ var Sankey = (function() {
         fill: '#52525b', 'font-size': '9'
       }));
 
-      // Source topic color dots
+      // Source topic color dots — strip prefix and clamp to card width
       var consumedEdges = getConsumedTopics(app.id);
       var dx = pos.l + 12;
+      var maxDx = pos.l + pos.w - 8;
       consumedEdges.forEach(function(ce) {
+        if (dx > maxDx - 12) return; // no room for another dot
         var tc = topicColor(ce.source);
+        var cName = stripPrefix(ce.source);
         g.appendChild(svgEl('circle', {
           cx: dx + 4, cy: pos.t + pos.h - 8, r: 4, fill: tc, opacity: '.7'
         }));
-        g.appendChild(svgText(dx + 12, pos.t + pos.h - 5, ce.source, {
-          fill: tc, 'font-size': '7', opacity: '.6'
-        }));
-        dx += ce.source.length * 4.5 + 22;
+        var remainW = maxDx - dx - 14;
+        if (remainW > 18) {
+          g.appendChild(svgText(dx + 12, pos.t + pos.h - 5, truncSvg(cName, remainW, 7), {
+            fill: tc, 'font-size': '7', opacity: '.6'
+          }));
+        }
+        dx += Math.min(cName.length * 4.5 + 22, remainW + 14);
       });
 
       // Lag badge on card
@@ -424,9 +462,13 @@ var Sankey = (function() {
       svg.appendChild(g);
     });
 
-    // Legend (bottom-left)
+    // Legend (bottom-left) — cap at 12 topics to avoid overlap
     if (topics.length > 0) {
-      var legendH = 14 + topics.length * 11 + 6;
+      var MAX_LEGEND = 12;
+      var legendTopics = topics.slice(0, MAX_LEGEND);
+      var moreCount = topics.length - MAX_LEGEND;
+      var legendRows = legendTopics.length + (moreCount > 0 ? 1 : 0);
+      var legendH = 14 + legendRows * 11 + 6;
       var lg = svgEl('g', { transform: 'translate(12,' + (H - legendH - 6) + ')', class: 'sankey-legend' });
       lg.appendChild(svgEl('rect', {
         x: 0, y: 0, width: 145, height: legendH, rx: 7,
@@ -437,16 +479,21 @@ var Sankey = (function() {
         fill: '#334155', 'font-size': '8', 'font-weight': '700', 'letter-spacing': '.8'
       }));
       var ly = 25;
-      topics.forEach(function(t) {
+      legendTopics.forEach(function(t) {
         var c = topicColor(t.id);
         lg.appendChild(svgEl('rect', {
           x: 10, y: ly, width: 14, height: 3.5, rx: 2, fill: c
         }));
-        lg.appendChild(svgText(30, ly + 4, t.label || t.id, {
+        lg.appendChild(svgText(30, ly + 4, truncSvg(t.label || stripPrefix(t.id), 105, 9), {
           fill: '#94a3b8', 'font-size': '9'
         }));
         ly += 11;
       });
+      if (moreCount > 0) {
+        lg.appendChild(svgText(10, ly + 4, '+' + moreCount + ' more', {
+          fill: '#64748b', 'font-size': '8', 'font-style': 'italic'
+        }));
+      }
       svg.appendChild(lg);
     }
 

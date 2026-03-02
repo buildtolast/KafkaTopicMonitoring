@@ -171,7 +171,10 @@ run_release() {
 }
 
 run_full() {
-    echo "Starting Docker environment (Kafka + Simulator)..."
+    echo "Tearing down existing environment (clearing all topics & data)..."
+    docker compose down -v 2>/dev/null || true
+    echo ""
+    echo "Starting fresh Docker environment (Kafka + Simulator)..."
     echo ""
     docker compose up -d --build
     echo ""
