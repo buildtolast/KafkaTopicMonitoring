@@ -1,13 +1,22 @@
 /* ── Sankey Flow renderer ── */
 
 var Sankey = (function() {
-  var W = 1050, H = 680;
+  var W = 1050, H_MIN = 680;
   var PAD_T = 40, PAD_B = 50;
+  var GAP = 10;             // minimum gap between nodes
   var COL_L = W * 0.15;
   var COL_M = W * 0.50;
   var COL_R = W * 0.85;
   var CW = 150, CH = 58;   // app card size
   var TW = 145, TH = 62;   // topic node size
+
+  // Compute the minimum viewBox height so no column overlaps
+  function computeHeight(nLeft, nTopics, nRight) {
+    var hLeft  = PAD_T + PAD_B + nLeft   * (CH + GAP);
+    var hTopic = PAD_T + PAD_B + nTopics * (TH + GAP);
+    var hRight = PAD_T + PAD_B + nRight  * (CH + GAP);
+    return Math.max(H_MIN, hLeft, hTopic, hRight);
+  }
 
   function renderSankey(topology) {
     var container = document.querySelector('.sankey-view');
@@ -50,9 +59,8 @@ var Sankey = (function() {
       // Pure producer with no consuming goes to left only (already handled)
     });
 
-    // Order topics to minimize crossings: by connection position to producers
-    // Sort by the average vertical position of connected producers
-    // For now, keep the order from the topology (server can sort)
+    // Dynamic height: grow the canvas when columns need more room
+    var H = computeHeight(leftApps.length, topics.length, rightApps.length);
 
     // Create SVG
     var svg = svgEl('svg', {
@@ -67,9 +75,9 @@ var Sankey = (function() {
     svg.appendChild(defs);
 
     // Position nodes
-    var PP = spreadPositions(leftApps, COL_L, CW, CH);
-    var TP = spreadPositions(topics, COL_M, TW, TH);
-    var CP = spreadPositions(rightApps, COL_R, CW, CH);
+    var PP = spreadPositions(leftApps, COL_L, CW, CH, H);
+    var TP = spreadPositions(topics, COL_M, TW, TH, H);
+    var CP = spreadPositions(rightApps, COL_R, CW, CH, H);
 
     // Column headers
     var headers = [
@@ -450,9 +458,10 @@ var Sankey = (function() {
     container.appendChild(svg);
   }
 
-  function spreadPositions(arr, cx, w, h) {
-    var usable = H - PAD_T - PAD_B;
-    var slotH = usable / Math.max(arr.length, 1);
+  function spreadPositions(arr, cx, w, h, viewH) {
+    var usable = viewH - PAD_T - PAD_B;
+    var minSlot = h + GAP;
+    var slotH = Math.max(minSlot, usable / Math.max(arr.length, 1));
     var pos = {};
     arr.forEach(function(n, i) {
       var cy = PAD_T + slotH * i + slotH / 2;
