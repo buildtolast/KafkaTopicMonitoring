@@ -5,9 +5,11 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 ## Features
 
 - **Live topology visualization** — Sankey flow diagram (producers → topics → consumers) and Dashboard grid view with KPI cards
+- **Scalable to large topologies** — scrollable Sankey view with text truncation for 20+ topics, legend overflow handling
 - **Zero application changes** — discovers topology from Kafka AdminClient metadata + Jolokia JMX metrics
 - **Consumer lag tracking** — per-group, per-topic, per-partition lag computation with severity coloring
 - **Application identity resolution** — glob-pattern mapping from `client.id`/`group.id` to human-readable names
+- **Deterministic layout** — stable node positioning with alphabetical sorting (no shuffling between refreshes)
 - **WebSocket live updates** — real-time topology snapshots pushed to all connected browsers
 - **Embedded frontend** — single binary with no external static files
 - **SASL/SSL support** — PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL with PLAIN/SCRAM authentication
@@ -17,15 +19,19 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 ### With Docker (recommended for first run)
 
 ```bash
-# Start Kafka broker + traffic simulator
-docker compose up -d
+# Start everything with one command (Kafka + simulator + dashboard)
+./run.sh --full
 
-# Build and run the dashboard
-cargo run
-
-# Open in browser
-open http://localhost:8080
+# Or step by step:
+docker compose up -d      # Start Kafka broker + traffic simulator
+cargo run                  # Build and run the dashboard
+open http://localhost:8080 # Open in browser
 ```
+
+The `run.sh` helper supports three modes:
+- `--dev` — `cargo run` only (assumes Kafka is already running)
+- `--docker` — `docker compose up -d` + `cargo run`
+- `--full` — tears down existing containers + volumes, rebuilds, and starts fresh
 
 The simulator creates 5 topics with producers at varying rates and consumers with intentional lag, giving you a realistic topology within ~10 seconds.
 
@@ -123,7 +129,7 @@ Kafka Cluster          KFW Backend              Browser
 ```bash
 # Development
 cargo build
-cargo test          # 40+ unit tests
+cargo test          # 75 tests (42 unit + 33 integration)
 
 # Release
 cargo build --release
