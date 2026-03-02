@@ -224,7 +224,7 @@ pub struct AppIdentity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// Topics this application produces to (for building produce edges
-    /// when JMX per-topic producer metrics are unavailable).
+    /// since producer identity cannot be discovered from AdminClient alone).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub produce_topics: Vec<String>,
 }
@@ -238,6 +238,8 @@ pub struct AppIdentity {
 pub struct KafkaSnapshot {
     pub topics: Vec<TopicInfo>,
     pub consumer_groups: Vec<ConsumerGroupInfo>,
+    /// Per-topic throughput rates computed from watermark diffs between polls.
+    pub topic_rates: HashMap<String, TopicRates>,
 }
 
 /// Metadata for a single Kafka topic.
@@ -272,30 +274,12 @@ pub struct TopicPartition {
     pub partition: u32,
 }
 
-/// Metrics scraped from Jolokia JMX endpoints.
-#[derive(Debug, Clone, Default)]
-pub struct JmxMetrics {
-    /// Per-topic aggregate rates: topic -> (messages_in/s, bytes_in/s, bytes_out/s).
-    pub topic_rates: HashMap<String, TopicRates>,
-    /// Per-client-id produce rates: client_id -> (messages/s, bytes/s).
-    pub producer_rates: HashMap<String, ClientRate>,
-    /// Per-client-id fetch rates: client_id -> (messages/s, bytes/s).
-    pub consumer_rates: HashMap<String, ClientRate>,
-}
-
-/// Aggregate throughput rates for a topic.
+/// Aggregate throughput rates for a topic (computed from watermark diffs).
 #[derive(Debug, Clone, Default)]
 pub struct TopicRates {
     pub messages_in_per_sec: f64,
     pub bytes_in_per_sec: f64,
     pub bytes_out_per_sec: f64,
-}
-
-/// Per-client throughput rate.
-#[derive(Debug, Clone, Default)]
-pub struct ClientRate {
-    pub messages_per_sec: f64,
-    pub bytes_per_sec: f64,
 }
 
 #[cfg(test)]

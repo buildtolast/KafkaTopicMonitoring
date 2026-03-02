@@ -289,17 +289,17 @@ var Sankey = (function() {
 
       // Name — truncate to leave room for role badge
       var prodMaxNameW = pos.w - 12 - rbW - 12;
-      g.appendChild(svgText(pos.l + 12, pos.t + 18, truncSvg(app.label || stripPrefix(app.id), prodMaxNameW, 12), {
-        fill: '#e2e8f0', 'font-size': '12', 'font-weight': '600'
+      g.appendChild(svgText(pos.l + 12, pos.t + 17, truncSvg(app.label || stripPrefix(app.id), prodMaxNameW, 10), {
+        fill: '#e2e8f0', 'font-size': '10', 'font-weight': '600'
       }));
 
       // Rate
       var rateStr = formatNumber(Math.round(rate));
-      g.appendChild(svgText(pos.l + 12, pos.t + 37, rateStr, {
-        fill: rc, 'font-size': '17', 'font-weight': '700'
+      g.appendChild(svgText(pos.l + 12, pos.t + 34, rateStr, {
+        fill: rc, 'font-size': '13', 'font-weight': '700'
       }));
-      g.appendChild(svgText(pos.l + 12 + rateStr.length * 10 + 3, pos.t + 37, 'msg/s out', {
-        fill: '#52525b', 'font-size': '9'
+      g.appendChild(svgText(pos.l + 12 + rateStr.length * 8 + 3, pos.t + 34, 'msg/s out', {
+        fill: '#52525b', 'font-size': '8'
       }));
 
       // Topic color dots — strip prefix and clamp to card width
@@ -358,20 +358,20 @@ var Sankey = (function() {
 
       // Name — truncate to fit box width (centered text)
       var topicName = topic.label || stripPrefix(topic.id);
-      g.appendChild(svgText(pos.cx, pos.t + 20, truncSvg(topicName, pos.w - 14, 13), {
-        'text-anchor': 'middle', fill: c, 'font-size': '13', 'font-weight': '700'
+      g.appendChild(svgText(pos.cx, pos.t + 19, truncSvg(topicName, pos.w - 14, 11), {
+        'text-anchor': 'middle', fill: c, 'font-size': '11', 'font-weight': '700'
       }));
 
       // Info line
       var infoStr = partitions + ' partitions';
       if (meta.replication) infoStr += ' \u00b7 RF ' + meta.replication;
-      g.appendChild(svgText(pos.cx, pos.t + 33, infoStr, {
+      g.appendChild(svgText(pos.cx, pos.t + 31, infoStr, {
         'text-anchor': 'middle', fill: c, 'font-size': '8', opacity: '.5'
       }));
 
       // Rate
-      g.appendChild(svgText(pos.cx, pos.t + 50, formatNumber(Math.round(rate)) + ' msg/s', {
-        'text-anchor': 'middle', fill: c, 'font-size': '14', 'font-weight': '700'
+      g.appendChild(svgText(pos.cx, pos.t + 48, formatNumber(Math.round(rate)) + ' msg/s', {
+        'text-anchor': 'middle', fill: c, 'font-size': '11', 'font-weight': '700'
       }));
 
       g.addEventListener('click', function() { State.selectNode(topic.id); });
@@ -410,17 +410,17 @@ var Sankey = (function() {
 
       // Name — truncate to leave room for role badge
       var consMaxNameW = pos.w - 12 - rbW - 12;
-      g.appendChild(svgText(pos.l + 12, pos.t + 18, truncSvg(app.label || stripPrefix(app.id), consMaxNameW, 12), {
-        fill: '#e2e8f0', 'font-size': '12', 'font-weight': '600'
+      g.appendChild(svgText(pos.l + 12, pos.t + 17, truncSvg(app.label || stripPrefix(app.id), consMaxNameW, 10), {
+        fill: '#e2e8f0', 'font-size': '10', 'font-weight': '600'
       }));
 
       // Rate
       var rateStr = formatNumber(Math.round(consumeRate));
-      g.appendChild(svgText(pos.l + 12, pos.t + 37, rateStr, {
-        fill: rc, 'font-size': '17', 'font-weight': '700'
+      g.appendChild(svgText(pos.l + 12, pos.t + 34, rateStr, {
+        fill: rc, 'font-size': '13', 'font-weight': '700'
       }));
-      g.appendChild(svgText(pos.l + 12 + rateStr.length * 10 + 3, pos.t + 37, 'msg/s in', {
-        fill: '#52525b', 'font-size': '9'
+      g.appendChild(svgText(pos.l + 12 + rateStr.length * 8 + 3, pos.t + 34, 'msg/s in', {
+        fill: '#52525b', 'font-size': '8'
       }));
 
       // Source topic color dots — strip prefix and clamp to card width

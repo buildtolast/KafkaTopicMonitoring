@@ -1,28 +1,30 @@
 use crate::config::AppConfig;
 use crate::error::{KfwError, Result};
 use crate::models::{
-    ConsumerGroupInfo, GroupMember, KafkaSnapshot, TopicInfo,
+    ConsumerGroupInfo, GroupMember, KafkaSnapshot, TopicInfo, TopicRates,
 };
 
-use rdkafka::admin::{AdminClient, AdminOptions};
-use rdkafka::client::DefaultClientContext;
 use rdkafka::config::ClientConfig;
 use rdkafka::consumer::{BaseConsumer, Consumer};
 use rdkafka::metadata::Metadata;
 use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::Offset;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
 /// Wrapper around rdkafka AdminClient for Kafka cluster discovery.
-#[allow(dead_code)]
+///
+/// Also computes per-topic throughput rates by diffing high watermarks
+/// between successive polls (no JMX/Jolokia required).
 pub struct KafkaCollector {
-    admin: AdminClient<DefaultClientContext>,
     consumer: BaseConsumer,
     /// Base client config (without group.id) for creating per-group consumers.
     base_client_config: ClientConfig,
-    admin_opts: AdminOptions,
+    /// Previous poll's high watermarks: topic -> partition -> offset.
+    prev_watermarks: HashMap<String, HashMap<i32, i64>>,
+    /// Timestamp of the previous poll.
+    prev_poll_time: Option<Instant>,
 }
 
 impl KafkaCollector {
@@ -44,8 +46,6 @@ impl KafkaCollector {
             client_config.set("sasl.password", password);
         }
 
-        let admin: AdminClient<DefaultClientContext> = client_config.create()?;
-
         // Create a consumer for metadata queries (not for committed offsets — those
         // need a per-group consumer so we get the correct group's offsets).
         let mut consumer_config = client_config.clone();
@@ -53,27 +53,28 @@ impl KafkaCollector {
         consumer_config.set("enable.auto.commit", "false");
         let consumer: BaseConsumer = consumer_config.create()?;
 
-        let admin_opts = AdminOptions::new().operation_timeout(Some(Duration::from_secs(10)));
-
         Ok(Self {
-            admin,
             consumer,
             base_client_config: client_config,
-            admin_opts,
+            prev_watermarks: HashMap::new(),
+            prev_poll_time: None,
         })
     }
 
     /// Collect a full snapshot of the Kafka cluster state.
     ///
-    /// Returns topic metadata, consumer group details, and computed lag.
-    pub async fn collect(&self) -> Result<KafkaSnapshot> {
+    /// Returns topic metadata, consumer group details, computed lag, and
+    /// per-topic throughput rates derived from watermark diffs.
+    pub async fn collect(&mut self) -> Result<KafkaSnapshot> {
         let metadata = self.fetch_metadata()?;
         let topics = self.extract_topics(&metadata);
         let consumer_groups = self.collect_consumer_groups(&topics).await?;
+        let topic_rates = self.compute_topic_rates(&topics);
 
         Ok(KafkaSnapshot {
             topics,
             consumer_groups,
+            topic_rates,
         })
     }
 
@@ -102,6 +103,83 @@ impl KafkaCollector {
                     .unwrap_or(0),
             })
             .collect()
+    }
+
+    /// Compute per-topic throughput rates from watermark diffs.
+    ///
+    /// Fetches high watermarks for every partition of every topic, then computes
+    /// the message rate from the delta since the last poll.  On the first poll
+    /// (no previous data), returns empty rates.
+    fn compute_topic_rates(&mut self, topics: &[TopicInfo]) -> HashMap<String, TopicRates> {
+        let now = Instant::now();
+        let mut current_watermarks: HashMap<String, HashMap<i32, i64>> = HashMap::new();
+        let mut rates: HashMap<String, TopicRates> = HashMap::new();
+
+        // Fetch current high watermarks for all topics
+        for topic in topics {
+            let mut partition_watermarks: HashMap<i32, i64> = HashMap::new();
+
+            for p in 0..topic.partitions {
+                match self
+                    .consumer
+                    .fetch_watermarks(&topic.name, p as i32, Duration::from_secs(5))
+                {
+                    Ok((_low, high)) => {
+                        partition_watermarks.insert(p as i32, high);
+                    }
+                    Err(e) => {
+                        debug!(
+                            "Could not fetch watermarks for {}:{}: {}",
+                            topic.name, p, e
+                        );
+                    }
+                }
+            }
+
+            current_watermarks.insert(topic.name.clone(), partition_watermarks);
+        }
+
+        // Compute rates from deltas (skip if no previous snapshot)
+        if let Some(prev_time) = self.prev_poll_time {
+            let elapsed = now.duration_since(prev_time).as_secs_f64();
+            if elapsed > 0.0 {
+                for (topic_name, curr_partitions) in &current_watermarks {
+                    let prev_partitions = match self.prev_watermarks.get(topic_name) {
+                        Some(p) => p,
+                        None => continue,
+                    };
+
+                    let mut total_delta: i64 = 0;
+                    for (partition, &curr_offset) in curr_partitions {
+                        if let Some(&prev_offset) = prev_partitions.get(partition) {
+                            let delta = curr_offset - prev_offset;
+                            if delta > 0 {
+                                total_delta += delta;
+                            }
+                        }
+                    }
+
+                    if total_delta > 0 {
+                        rates.insert(
+                            topic_name.clone(),
+                            TopicRates {
+                                messages_in_per_sec: total_delta as f64 / elapsed,
+                                // We don't have byte-level data from watermarks,
+                                // so leave byte rates at 0.
+                                bytes_in_per_sec: 0.0,
+                                bytes_out_per_sec: 0.0,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        // Store current state for next poll
+        self.prev_watermarks = current_watermarks;
+        self.prev_poll_time = Some(now);
+
+        rates
     }
 
     /// Discover and describe all consumer groups, compute per-topic lag.

@@ -21,7 +21,6 @@ use kafka_workflow::models::*;
 fn test_config() -> AppConfig {
     AppConfig {
         kafka_bootstrap_servers: "localhost:9092".to_string(),
-        kafka_jmx_endpoints: None,
         kafka_security_protocol: "PLAINTEXT".to_string(),
         kafka_sasl_mechanism: None,
         kafka_username: None,
@@ -529,6 +528,7 @@ fn test_build_topology_with_app_mappings() {
                 },
             },
         ],
+        topic_rates: HashMap::new(),
     };
 
     let mappings = AppMappingConfig {
@@ -547,8 +547,7 @@ fn test_build_topology_with_app_mappings() {
         }],
     };
 
-    let jmx = JmxMetrics::default();
-    let graph = aggregator::build_topology(&snapshot, &jmx, &mappings);
+    let graph = aggregator::build_topology(&snapshot, &mappings);
 
     // Verify topic nodes
     let topics: Vec<_> = graph.nodes.iter().filter(|n| n.kind == NodeKind::Topic).collect();
@@ -609,11 +608,11 @@ fn test_build_topology_multiple_consumer_groups() {
                 },
             },
         ],
+        topic_rates: HashMap::new(),
     };
 
     let graph = aggregator::build_topology(
         &snapshot,
-        &JmxMetrics::default(),
         &AppMappingConfig::default(),
     );
 
@@ -636,18 +635,9 @@ fn test_build_topology_multiple_consumer_groups() {
 }
 
 #[test]
-fn test_build_topology_with_jmx_topic_rates() {
+fn test_build_topology_with_topic_rates() {
     use kafka_workflow::aggregator;
     use kafka_workflow::models::TopicRates;
-
-    let snapshot = KafkaSnapshot {
-        topics: vec![TopicInfo {
-            name: "orders".to_string(),
-            partitions: 6,
-            replication_factor: 3,
-        }],
-        consumer_groups: vec![],
-    };
 
     let mut topic_rates = HashMap::new();
     topic_rates.insert(
@@ -659,13 +649,17 @@ fn test_build_topology_with_jmx_topic_rates() {
         },
     );
 
-    let jmx = JmxMetrics {
+    let snapshot = KafkaSnapshot {
+        topics: vec![TopicInfo {
+            name: "orders".to_string(),
+            partitions: 6,
+            replication_factor: 3,
+        }],
+        consumer_groups: vec![],
         topic_rates,
-        producer_rates: HashMap::new(),
-        consumer_rates: HashMap::new(),
     };
 
-    let graph = aggregator::build_topology(&snapshot, &jmx, &AppMappingConfig::default());
+    let graph = aggregator::build_topology(&snapshot, &AppMappingConfig::default());
 
     let orders = graph
         .nodes
@@ -836,10 +830,6 @@ fn test_error_types_have_correct_status_codes() {
     );
     assert_eq!(
         KfwError::Kafka("down".into()).status_code(),
-        actix_web::http::StatusCode::SERVICE_UNAVAILABLE
-    );
-    assert_eq!(
-        KfwError::Jmx("unreachable".into()).status_code(),
         actix_web::http::StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(

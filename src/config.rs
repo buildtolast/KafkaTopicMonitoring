@@ -8,10 +8,6 @@ pub struct AppConfig {
     #[arg(long, env = "KAFKA_BOOTSTRAP_SERVERS", default_value = "localhost:9092")]
     pub kafka_bootstrap_servers: String,
 
-    /// Comma-separated Jolokia JMX endpoints (host:port). Optional.
-    #[arg(long, env = "KAFKA_JMX_ENDPOINTS")]
-    pub kafka_jmx_endpoints: Option<String>,
-
     /// Kafka security protocol: PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL.
     #[arg(long, env = "KAFKA_SECURITY_PROTOCOL", default_value = "PLAINTEXT")]
     pub kafka_security_protocol: String,
@@ -102,7 +98,6 @@ impl AppConfig {
     pub fn safe_subset(&self) -> serde_json::Value {
         serde_json::json!({
             "kafka_bootstrap_servers": self.kafka_bootstrap_servers,
-            "kafka_jmx_endpoints": self.kafka_jmx_endpoints,
             "kafka_security_protocol": self.kafka_security_protocol,
             "app_mapping_file": self.app_mapping_file,
             "poll_interval_secs": self.poll_interval_secs,
@@ -119,7 +114,6 @@ impl std::fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppConfig")
             .field("kafka_bootstrap_servers", &self.kafka_bootstrap_servers)
-            .field("kafka_jmx_endpoints", &self.kafka_jmx_endpoints)
             .field("kafka_security_protocol", &self.kafka_security_protocol)
             .field("kafka_sasl_mechanism", &self.kafka_sasl_mechanism)
             .field("kafka_username", &self.kafka_username.as_ref().map(|_| "***"))
@@ -142,7 +136,6 @@ mod tests {
     fn test_config() -> AppConfig {
         AppConfig {
             kafka_bootstrap_servers: "localhost:9092".to_string(),
-            kafka_jmx_endpoints: None,
             kafka_security_protocol: "PLAINTEXT".to_string(),
             kafka_sasl_mechanism: None,
             kafka_username: None,

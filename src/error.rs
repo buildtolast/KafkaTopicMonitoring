@@ -8,10 +8,6 @@ pub enum KfwError {
     #[error("Kafka error: {0}")]
     Kafka(String),
 
-    /// JMX / Jolokia scraping errors.
-    #[error("JMX error: {0}")]
-    Jmx(String),
-
     /// Configuration errors.
     #[error("Config error: {0}")]
     Config(String),
@@ -38,7 +34,6 @@ impl actix_web::ResponseError for KfwError {
         match self {
             KfwError::Config(_) => StatusCode::BAD_REQUEST,
             KfwError::Kafka(_) => StatusCode::SERVICE_UNAVAILABLE,
-            KfwError::Jmx(_) => StatusCode::SERVICE_UNAVAILABLE,
             KfwError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
             KfwError::Serde(_) => StatusCode::INTERNAL_SERVER_ERROR,
             KfwError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -59,12 +54,6 @@ impl actix_web::ResponseError for KfwError {
 impl From<rdkafka::error::KafkaError> for KfwError {
     fn from(err: rdkafka::error::KafkaError) -> Self {
         KfwError::Kafka(err.to_string())
-    }
-}
-
-impl From<reqwest::Error> for KfwError {
-    fn from(err: reqwest::Error) -> Self {
-        KfwError::Jmx(err.to_string())
     }
 }
 

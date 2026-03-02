@@ -1,6 +1,6 @@
 use crate::aggregator::identity;
 use crate::models::{
-    AppMappingConfig, EdgeMetrics, FlowDirection, JmxMetrics, KafkaSnapshot,
+    AppMappingConfig, EdgeMetrics, FlowDirection, KafkaSnapshot,
     NodeKind, NodeMetadata, TopologyEdge, TopologyGraph, TopologyNode,
 };
 
@@ -22,14 +22,15 @@ struct AppAccumulator {
 /// Build the full topology graph from collected data sources.
 ///
 /// Steps:
-///   1. Create Topic nodes from KafkaSnapshot metadata + JMX rates.
-///   2. Create App nodes from consumer groups + JMX producer metrics.
-///   3. Create produce edges (App -> Topic) from JMX producer rates.
-///   4. Create consume edges (Topic -> App) from consumer group assignments.
-///   5. Compute aggregate per-app rates.
+///   1. Create Topic nodes from KafkaSnapshot metadata + watermark rates.
+///   2. Create App nodes from consumer groups.
+///   3. Discover pure-producer apps from mapping config.
+///   4. Build app nodes + edges.
+///   5. Distribute topic-level rates to edges.
+///   6. Recompute app-level aggregate rates from edges.
+///   7. Sort for deterministic output.
 pub fn build_topology(
     kafka_snapshot: &KafkaSnapshot,
-    jmx_metrics: &JmxMetrics,
     app_mappings: &AppMappingConfig,
 ) -> TopologyGraph {
     let mut nodes: Vec<TopologyNode> = Vec::new();
@@ -38,7 +39,7 @@ pub fn build_topology(
 
     // --- 1. Topic nodes ---
     for topic in &kafka_snapshot.topics {
-        let topic_rates = jmx_metrics.topic_rates.get(&topic.name);
+        let topic_rates = kafka_snapshot.topic_rates.get(&topic.name);
         nodes.push(TopologyNode {
             id: format!("topic:{}", topic.name),
             kind: NodeKind::Topic,
@@ -109,7 +110,7 @@ pub fn build_topology(
             }
 
             // Resolve produce_topics from mappings — lets us build App→Topic edges
-            // even without per-topic JMX producer metrics.
+            // even without per-topic producer metrics.
             let produce_topics = identity::resolve_produce_topics(
                 Some(&member.client_id),
                 Some(&group.group_id),
@@ -120,41 +121,6 @@ pub fn build_topology(
                 if known_topics.contains(topic.as_str()) {
                     app.produce_topics.entry(topic).or_default();
                 }
-            }
-        }
-    }
-
-    // --- 3. Producer-side: discover apps from JMX producer metrics ---
-    for (client_id, rate) in &jmx_metrics.producer_rates {
-        let app_name = identity::resolve_app_name(
-            Some(client_id),
-            None,
-            None,
-            app_mappings,
-        );
-        let app_id = app_name_to_id(&app_name);
-
-        let app = apps.entry(app_id.clone()).or_insert_with(|| AppAccumulator {
-            label: app_name.clone(),
-            ..Default::default()
-        });
-
-        app.client_ids.insert(client_id.clone());
-
-        // Attribute JMX per-client produce rate across declared produce_topics.
-        // If no topics declared, we still record the app for aggregate metrics.
-        let produce_topics = identity::resolve_produce_topics(
-            Some(client_id),
-            None,
-            None,
-            app_mappings,
-        );
-        let topic_count = produce_topics.len().max(1) as f64;
-        for topic in produce_topics {
-            if known_topics.contains(topic.as_str()) {
-                let edge = app.produce_topics.entry(topic).or_default();
-                edge.messages_per_sec += rate.messages_per_sec / topic_count;
-                edge.bytes_per_sec += rate.bytes_per_sec / topic_count;
             }
         }
     }
@@ -172,8 +138,7 @@ pub fn build_topology(
                 &mut app.color,
             );
 
-            // Also resolve produce_topics for apps that were only discovered
-            // via JMX (no consumer group) and don't yet have produce_topics set.
+            // Also resolve produce_topics for apps that don't yet have them.
             if app.produce_topics.is_empty() {
                 let produce_topics = identity::resolve_produce_topics(
                     Some(first_client_id),
@@ -190,11 +155,11 @@ pub fn build_topology(
         }
     }
 
-    // --- 4. Discover pure-producer apps from mapping config ---
+    // --- 3. Discover pure-producer apps from mapping config ---
     //
-    // Apps that only produce (no consumer group, no JMX quota metrics) won't
-    // be found by steps 2–3. Walk the mapping file for any app that declares
-    // produce_topics targeting known topics but hasn't been discovered yet.
+    // Apps that only produce (no consumer group) won't be found by step 2.
+    // Walk the mapping file for any app that declares produce_topics
+    // targeting known topics but hasn't been discovered yet.
     for mapping in &app_mappings.mappings {
         if mapping.application.produce_topics.is_empty() {
             continue;
@@ -202,7 +167,7 @@ pub fn build_topology(
 
         let app_id = app_name_to_id(&mapping.application.name);
         if apps.contains_key(&app_id) {
-            continue; // already discovered via consumer group or JMX
+            continue; // already discovered via consumer group
         }
 
         // Check if any declared produce_topics exist in the cluster
@@ -230,23 +195,8 @@ pub fn build_topology(
         }
     }
 
-    // --- 5. Build app nodes + edges ---
+    // --- 4. Build app nodes + edges ---
     for (app_id, app) in &apps {
-        // Compute aggregate rates
-        let total_produce_rate: f64 = app
-            .client_ids
-            .iter()
-            .filter_map(|cid| jmx_metrics.producer_rates.get(cid.as_str()))
-            .map(|r| r.messages_per_sec)
-            .sum();
-
-        let total_consume_rate: f64 = app
-            .client_ids
-            .iter()
-            .filter_map(|cid| jmx_metrics.consumer_rates.get(cid.as_str()))
-            .map(|r| r.messages_per_sec)
-            .sum();
-
         nodes.push(TopologyNode {
             id: format!("app:{}", app_id),
             kind: NodeKind::App,
@@ -255,16 +205,6 @@ pub fn build_topology(
                 hosts: app.hosts.iter().cloned().collect(),
                 client_ids: app.client_ids.iter().cloned().collect(),
                 consumer_groups: app.consumer_groups.iter().cloned().collect(),
-                total_produce_rate: if total_produce_rate > 0.0 {
-                    Some(total_produce_rate)
-                } else {
-                    None
-                },
-                total_consume_rate: if total_consume_rate > 0.0 {
-                    Some(total_consume_rate)
-                } else {
-                    None
-                },
                 team: app.team.clone(),
                 color: app.color.clone(),
                 ..Default::default()
@@ -283,38 +223,22 @@ pub fn build_topology(
 
         // Consume edges: Topic -> App
         for (topic, metrics) in &app.consume_topics {
-            let mut edge_metrics = metrics.clone();
-
-            // Enrich with consumer fetch rate from JMX if available
-            let consume_rate: f64 = app
-                .client_ids
-                .iter()
-                .filter_map(|cid| jmx_metrics.consumer_rates.get(cid.as_str()))
-                .map(|r| r.messages_per_sec)
-                .sum();
-            if consume_rate > 0.0 {
-                // Distribute evenly across consumed topics (approximation)
-                let topic_count = app.consume_topics.len().max(1) as f64;
-                edge_metrics.messages_per_sec = consume_rate / topic_count;
-            }
-
             edges.push(TopologyEdge {
                 source: format!("topic:{}", topic),
                 target: format!("app:{}", app_id),
                 direction: FlowDirection::Consume,
-                metrics: edge_metrics,
+                metrics: metrics.clone(),
             });
         }
     }
 
-    // --- 6. Distribute topic-level JMX rates to edges ---
+    // --- 5. Distribute topic-level rates to edges ---
     //
-    // Per-client JMX Produce/Fetch MBeans only exist when quotas are configured.
-    // In standard dev setups they are absent, leaving edge messages_per_sec at 0.
-    // Fall back to distributing topic-level aggregate rates (BrokerTopicMetrics)
-    // across connected edges so the Sankey visualization shows throughput.
+    // Watermark-based rates give us per-topic aggregate throughput. Distribute
+    // these evenly across connected edges so the Sankey visualization shows
+    // throughput on every flow line.
     for topic in &kafka_snapshot.topics {
-        let topic_rates = match jmx_metrics.topic_rates.get(&topic.name) {
+        let topic_rates = match kafka_snapshot.topic_rates.get(&topic.name) {
             Some(r) => r,
             None => continue,
         };
@@ -331,12 +255,12 @@ pub fn build_topology(
                 .map(|(i, _)| i)
                 .collect();
 
-            // Only distribute if no edge already has per-client JMX rates
-            let has_jmx = produce_indices
+            // Only distribute if no edge already has rates
+            let has_rates = produce_indices
                 .iter()
                 .any(|&i| edges[i].metrics.messages_per_sec > 0.0);
 
-            if !has_jmx && !produce_indices.is_empty() {
+            if !has_rates && !produce_indices.is_empty() {
                 let n = produce_indices.len() as f64;
                 let msg_rate = topic_rates.messages_in_per_sec / n;
                 let byte_rate = topic_rates.bytes_in_per_sec / n;
@@ -348,8 +272,6 @@ pub fn build_topology(
         }
 
         // Consume edges (Topic → App): distribute evenly across consumers.
-        // Each consumer group reads all messages, but we split evenly for
-        // visual balance in the Sankey flow diagram.
         if topic_rates.messages_in_per_sec > 0.0 {
             let consume_indices: Vec<usize> = edges
                 .iter()
@@ -360,11 +282,11 @@ pub fn build_topology(
                 .map(|(i, _)| i)
                 .collect();
 
-            let has_jmx = consume_indices
+            let has_rates = consume_indices
                 .iter()
                 .any(|&i| edges[i].metrics.messages_per_sec > 0.0);
 
-            if !has_jmx && !consume_indices.is_empty() {
+            if !has_rates && !consume_indices.is_empty() {
                 let n = consume_indices.len() as f64;
                 let msg_rate = topic_rates.messages_in_per_sec / n;
                 let byte_rate = if topic_rates.bytes_out_per_sec > 0.0 {
@@ -380,10 +302,7 @@ pub fn build_topology(
         }
     }
 
-    // --- 7. Recompute app-level aggregate rates from edges ---
-    //
-    // Now that edges carry topic-level rates, update each app node's
-    // total_produce_rate and total_consume_rate to reflect them.
+    // --- 6. Recompute app-level aggregate rates from edges ---
     for node in &mut nodes {
         if node.kind != NodeKind::App {
             continue;
@@ -407,10 +326,7 @@ pub fn build_topology(
         }
     }
 
-    // --- 8. Sort for deterministic output ---
-    //
-    // HashMap iteration order is non-deterministic. Sort nodes and edges
-    // by ID so the API response is stable across refreshes.
+    // --- 7. Sort for deterministic output ---
     nodes.sort_by(|a, b| a.id.cmp(&b.id));
     edges.sort_by(|a, b| {
         a.source
@@ -431,7 +347,7 @@ fn app_name_to_id(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ConsumerGroupInfo, GroupMember, TopicInfo, TopicPartition};
+    use crate::models::{ConsumerGroupInfo, GroupMember, TopicInfo, TopicPartition, TopicRates};
 
     fn make_snapshot() -> KafkaSnapshot {
         KafkaSnapshot {
@@ -466,16 +382,16 @@ mod tests {
                     lags
                 },
             }],
+            topic_rates: HashMap::new(),
         }
     }
 
     #[test]
     fn test_build_topology_creates_topic_nodes() {
         let snapshot = make_snapshot();
-        let jmx = JmxMetrics::default();
         let mappings = AppMappingConfig::default();
 
-        let graph = build_topology(&snapshot, &jmx, &mappings);
+        let graph = build_topology(&snapshot, &mappings);
 
         let topic_nodes: Vec<_> = graph
             .nodes
@@ -490,10 +406,9 @@ mod tests {
     #[test]
     fn test_build_topology_creates_app_nodes_from_consumers() {
         let snapshot = make_snapshot();
-        let jmx = JmxMetrics::default();
         let mappings = AppMappingConfig::default();
 
-        let graph = build_topology(&snapshot, &jmx, &mappings);
+        let graph = build_topology(&snapshot, &mappings);
 
         let app_nodes: Vec<_> = graph
             .nodes
@@ -506,10 +421,9 @@ mod tests {
     #[test]
     fn test_build_topology_creates_consume_edges() {
         let snapshot = make_snapshot();
-        let jmx = JmxMetrics::default();
         let mappings = AppMappingConfig::default();
 
-        let graph = build_topology(&snapshot, &jmx, &mappings);
+        let graph = build_topology(&snapshot, &mappings);
 
         let consume_edges: Vec<_> = graph
             .edges
@@ -522,10 +436,9 @@ mod tests {
     #[test]
     fn test_build_topology_lag_on_consume_edges() {
         let snapshot = make_snapshot();
-        let jmx = JmxMetrics::default();
         let mappings = AppMappingConfig::default();
 
-        let graph = build_topology(&snapshot, &jmx, &mappings);
+        let graph = build_topology(&snapshot, &mappings);
 
         let orders_consume: Vec<_> = graph
             .edges
@@ -547,30 +460,26 @@ mod tests {
     #[test]
     fn test_empty_snapshot_produces_empty_graph() {
         let snapshot = KafkaSnapshot::default();
-        let jmx = JmxMetrics::default();
         let mappings = AppMappingConfig::default();
 
-        let graph = build_topology(&snapshot, &jmx, &mappings);
+        let graph = build_topology(&snapshot, &mappings);
         assert!(graph.nodes.is_empty());
         assert!(graph.edges.is_empty());
     }
 
     #[test]
-    fn test_topic_jmx_rates_distributed_to_edges() {
-        use crate::models::{
-            AppIdentity, AppMapping, MappingPatterns, TopicRates,
-        };
+    fn test_topic_rates_distributed_to_edges() {
+        use crate::models::{AppIdentity, AppMapping, MappingPatterns};
 
-        let snapshot = make_snapshot();
+        let mut snapshot = make_snapshot();
 
-        // Provide topic-level JMX rates (but NO per-client rates)
-        let mut jmx = JmxMetrics::default();
-        jmx.topic_rates.insert(
+        // Provide watermark-computed topic rates
+        snapshot.topic_rates.insert(
             "orders".to_string(),
             TopicRates {
                 messages_in_per_sec: 500.0,
-                bytes_in_per_sec: 50000.0,
-                bytes_out_per_sec: 48000.0,
+                bytes_in_per_sec: 0.0,
+                bytes_out_per_sec: 0.0,
             },
         );
 
@@ -591,7 +500,7 @@ mod tests {
             }],
         };
 
-        let graph = build_topology(&snapshot, &jmx, &mappings);
+        let graph = build_topology(&snapshot, &mappings);
 
         // Produce edge (Order Service → orders) should carry topic rate
         let produce_edges: Vec<_> = graph
@@ -602,13 +511,7 @@ mod tests {
             })
             .collect();
         assert!(!produce_edges.is_empty(), "should have produce edge to orders");
-        assert!(
-            produce_edges[0].metrics.messages_per_sec > 0.0,
-            "produce edge should have message rate from topic JMX: got {}",
-            produce_edges[0].metrics.messages_per_sec
-        );
         assert_eq!(produce_edges[0].metrics.messages_per_sec, 500.0);
-        assert_eq!(produce_edges[0].metrics.bytes_per_sec, 50000.0);
 
         // Consume edge (orders → Order Service) should carry topic rate
         let consume_edges: Vec<_> = graph
@@ -621,7 +524,7 @@ mod tests {
         assert!(!consume_edges.is_empty(), "should have consume edge from orders");
         assert!(
             consume_edges[0].metrics.messages_per_sec > 0.0,
-            "consume edge should have message rate from topic JMX: got {}",
+            "consume edge should have message rate: got {}",
             consume_edges[0].metrics.messages_per_sec
         );
 

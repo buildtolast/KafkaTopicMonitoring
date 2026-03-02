@@ -1,5 +1,4 @@
 pub mod admin_client;
-pub mod jmx_scraper;
 
 use crate::aggregator;
 use crate::api::websocket::{self, WsClients};
@@ -7,7 +6,6 @@ use crate::config::AppConfig;
 use crate::error::KfwError;
 use crate::models::{AppMappingConfig, DashboardState, WsMessage};
 use admin_client::KafkaCollector;
-use jmx_scraper::JolokiaScraper;
 
 use chrono::Utc;
 use std::sync::Arc;
@@ -44,8 +42,8 @@ fn load_app_mappings(path: &str) -> AppMappingConfig {
 /// Run the background collector loop.
 ///
 /// This function drives the entire data collection pipeline:
-///   1. Create Kafka AdminClient and optional JMX scraper
-///   2. On each tick: collect Kafka metadata + JMX metrics
+///   1. Create Kafka AdminClient
+///   2. On each tick: collect Kafka metadata + watermark-based topic rates
 ///   3. Merge results via the aggregator into a TopologyGraph
 ///   4. Update the shared DashboardState
 ///   5. Broadcast the new topology to all WebSocket clients
@@ -56,14 +54,8 @@ pub async fn run_collector(
 ) -> Result<(), KfwError> {
     info!("Starting collector (poll interval: {}s)", config.poll_interval_secs);
 
-    // Initialize Kafka admin client
-    let kafka_collector = KafkaCollector::new(&config)?;
-
-    // Initialize optional JMX scraper
-    let jmx_scraper = config.kafka_jmx_endpoints.as_ref().map(|endpoints| {
-        info!("JMX scraping enabled for endpoints: {}", endpoints);
-        JolokiaScraper::new(endpoints)
-    });
+    // Initialize Kafka admin client (mutable for watermark tracking)
+    let mut kafka_collector = KafkaCollector::new(&config)?;
 
     // Load application identity mappings
     let app_mappings = load_app_mappings(&config.app_mapping_file);
@@ -74,13 +66,14 @@ pub async fn run_collector(
         interval.tick().await;
         debug!("Collector tick");
 
-        // Collect Kafka cluster state
+        // Collect Kafka cluster state + watermark-based topic rates
         let kafka_snapshot = match kafka_collector.collect().await {
             Ok(snapshot) => {
                 debug!(
-                    "Kafka snapshot: {} topics, {} consumer groups",
+                    "Kafka snapshot: {} topics, {} consumer groups, {} topic rates",
                     snapshot.topics.len(),
-                    snapshot.consumer_groups.len()
+                    snapshot.consumer_groups.len(),
+                    snapshot.topic_rates.len(),
                 );
                 snapshot
             }
@@ -90,29 +83,9 @@ pub async fn run_collector(
             }
         };
 
-        // Collect JMX metrics (optional — empty if not configured)
-        let jmx_metrics = match &jmx_scraper {
-            Some(scraper) => match scraper.scrape().await {
-                Ok(metrics) => {
-                    debug!(
-                        "JMX metrics: {} topic rates, {} producer rates",
-                        metrics.topic_rates.len(),
-                        metrics.producer_rates.len()
-                    );
-                    metrics
-                }
-                Err(e) => {
-                    warn!("JMX scrape failed: {} (using empty metrics)", e);
-                    Default::default()
-                }
-            },
-            None => Default::default(),
-        };
-
         // Build topology graph
         let topology = aggregator::build_topology(
             &kafka_snapshot,
-            &jmx_metrics,
             &app_mappings,
         );
 
