@@ -5,6 +5,7 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 ## Features
 
 - **Live topology visualization** — Sankey flow diagram (producers → topics → consumers) and Dashboard grid view with KPI cards
+- **Responsive & zoomable** — SVG scales to any screen resolution; +/- zoom controls (50%-200%) with localStorage persistence
 - **Scalable to large topologies** — scrollable Sankey view with text truncation for 20+ topics, legend overflow handling
 - **Zero external dependencies** — discovers topology from Kafka AdminClient metadata; computes throughput rates from watermark diffs (no JMX/Jolokia needed)
 - **Consumer lag tracking** — per-group, per-topic, per-partition lag computation with severity coloring

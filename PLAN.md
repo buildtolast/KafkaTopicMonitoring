@@ -80,6 +80,18 @@
 - Renamed `test_build_topology_with_jmx_topic_rates` → `test_build_topology_with_topic_rates`
 - Removed `KfwError::Jmx` assertion test
 
+## Phase 1.3 — Responsive UI & Zoom Controls (Complete ✓)
+
+### Frontend
+- [x] Dynamic SVG viewBox: W = containerWidth / zoomLevel (1 SVG unit ≈ 1 CSS pixel at zoom=1)
+- [x] Scale factor S() for all spatial dimensions (cards, padding, offsets, radii)
+- [x] Fixed font sizes (not scaled) for crisp rendering at any resolution
+- [x] Lighter font-weights: names 500 (was 600), rates 600 (was 700), labels 400
+- [x] Thinner borders: app cards 1 (was 1.5), topic cards 1.2 (was 2), glow 0.8 (was 1)
+- [x] Zoom controls overlay: +/- buttons, 10% steps, 50%-200% range, reset button
+- [x] Zoom persisted in localStorage (`kfw_zoom`), survives page reloads
+- [x] Zoom styles: glassmorphism overlay, hover/active states, tabular-nums label
+
 ### Known Limitations (Acceptable for MVP)
 - Sparklines use random placeholder data (no historical metric storage yet)
 - Partition lag heatmap uses default green (no per-partition data in panel yet)
@@ -157,7 +169,8 @@ Mockup HTML files exist for all three views:
 5. Click nodes to inspect detail panel
 6. Verify lag badges update (analytics-engine should show lag)
 7. Verify non-zero msg/s rates appear after ~10 seconds (second poll cycle)
-8. Stop/start simulator to verify topology updates
+8. Test +/- zoom controls: zoom to 80%, 150%, reset to 100%
+9. Stop/start simulator to verify topology updates
 
 ## File Checklist for New Features
 

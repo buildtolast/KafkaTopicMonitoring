@@ -21,7 +21,7 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `build.rs` — Assembles shell_head + 8 CSS + shell_mid + 8 JS + shell_foot → `$OUT_DIR/index.html`
 - `src/frontend/styles/` — 8 CSS files: variables, layout, topbar, cards, sankey, dashboard, panel, legend
 - `src/frontend/js/` — 8 JS files: state, utils, websocket, sankey, dashboard, panel, app, init
-- Views: **Sankey flow** (3-column producers→topics→consumers, animated Bezier flows, scrollable) + **Dashboard grid** (KPI cards, app/topic grids)
+- Views: **Sankey flow** (3-column producers→topics→consumers, animated Bezier flows, scrollable, +/- zoom controls) + **Dashboard grid** (KPI cards, app/topic grids)
 
 ## Key Files — Config & Docker
 - `config/app-mappings.yaml` — Glob-pattern identity mappings for 5 apps (Order, Payment, Inventory, Notification, Analytics)
@@ -68,7 +68,11 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - Nodes sorted by ID, edges by source+target for deterministic API output
 - Frontend sorts producers/consumers/topics alphabetically for stable vertical positioning
 - SVG text truncated with `truncSvg()` (estimated char width = fontSize × 0.62) since SVG has no text-overflow
-- Sankey card fonts: names font-size 10, rates 13 (apps) / 11 (topics), labels 8
+- Sankey uses dynamic viewBox (W = containerWidth / zoom); S() helper scales all spatial dimensions
+- Font sizes are fixed pixel values (not scaled): names 12px, rates 15px, topic names/rates 13px, labels 9px
+- Font-weights: names 500, rates 600, labels 400 (lighter than default bold for clean appearance)
+- Stroke-widths: app cards 1, topic cards 1.2, topic glow 0.8 (thin, not heavy)
+- Zoom controls: +/- buttons (10% steps, 50%-200% range), persisted in localStorage (`kfw_zoom`)
 - Sankey view scrollable for large topologies (>20 topics); legend capped at 12 entries
 - Member partition assignments intentionally stubbed (rdkafka limitation); lag-based discovery compensates
 - Credential redaction in Debug impl and safe_subset() API
@@ -76,6 +80,7 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `run.sh --full` uses `docker compose down -v` to clear all Kafka topics/data before restart
 
 ## Recent Changes
+- **eb15205** — Responsive Sankey: dynamic viewBox, lighter fonts, +/- zoom controls
 - **50336b2** — Remove JMX/Jolokia dependency, add watermark-based rates, fix card fonts
 - **9fb57b6** — Update docs: reflect bug fixes, stabilization work, and run.sh usage
 - **fbbf2f5** — Distribute topic JMX rates to edges, fix UI overflow and scrolling
