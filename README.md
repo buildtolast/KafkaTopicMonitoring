@@ -6,7 +6,7 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 
 - **Live topology visualization** — Sankey flow diagram (producers → topics → consumers) and Dashboard grid view with KPI cards
 - **Scalable to large topologies** — scrollable Sankey view with text truncation for 20+ topics, legend overflow handling
-- **Zero application changes** — discovers topology from Kafka AdminClient metadata + Jolokia JMX metrics
+- **Zero external dependencies** — discovers topology from Kafka AdminClient metadata; computes throughput rates from watermark diffs (no JMX/Jolokia needed)
 - **Consumer lag tracking** — per-group, per-topic, per-partition lag computation with severity coloring
 - **Application identity resolution** — glob-pattern mapping from `client.id`/`group.id` to human-readable names
 - **Deterministic layout** — stable node positioning with alphabetical sorting (no shuffling between refreshes)
@@ -40,13 +40,8 @@ The simulator creates 5 topics with producers at varying rates and consumers wit
 Point KFW at an existing Kafka cluster:
 
 ```bash
-# Minimal — Kafka only (topology without throughput metrics)
+# Minimal — topology with watermark-based throughput rates
 KAFKA_BOOTSTRAP_SERVERS=broker1:9092,broker2:9092 cargo run
-
-# With JMX metrics (requires Jolokia on brokers)
-KAFKA_BOOTSTRAP_SERVERS=broker1:9092 \
-KAFKA_JMX_ENDPOINTS=broker1:8778,broker2:8778 \
-cargo run
 
 # With SASL authentication
 KAFKA_BOOTSTRAP_SERVERS=broker1:9092 \
@@ -64,7 +59,6 @@ All options are available as CLI args or environment variables:
 | Variable | Default | Description |
 |---|---|---|
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Comma-separated broker list |
-| `KAFKA_JMX_ENDPOINTS` | *(none)* | Jolokia endpoints (host:port) for throughput metrics |
 | `KAFKA_SECURITY_PROTOCOL` | `PLAINTEXT` | `PLAINTEXT`, `SSL`, `SASL_PLAINTEXT`, `SASL_SSL` |
 | `KAFKA_SASL_MECHANISM` | *(none)* | `PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512` |
 | `KAFKA_USERNAME` | *(none)* | SASL username |
@@ -117,19 +111,21 @@ Kafka Cluster          KFW Backend              Browser
 │ AdminClient  │─────>│ Collector        │      │ Sankey View  │
 │ (groups,     │      │   ↓              │      │              │
 │  topics,     │      │ Aggregator  ═══════WS══>│ Dashboard    │
-│  offsets)    │      │   ↓              │      │  View        │
-│              │      │ DashboardState   │      │              │
-│ Jolokia JMX │─────>│                  ├─REST─>│ Detail Panel │
-│ (rates)     │      │ REST API         │      │              │
+│  offsets,    │      │   ↓              │      │  View        │
+│  watermarks) │      │ DashboardState   │      │              │
+│              │      │                  ├─REST─>│ Detail Panel │
+│              │      │ REST API         │      │              │
 └──────────────┘      └──────────────────┘      └──────────────┘
 ```
+
+Throughput rates are computed from high watermark diffs between successive polls — no JMX or Jolokia required.
 
 ## Building
 
 ```bash
 # Development
 cargo build
-cargo test          # 75 tests (42 unit + 33 integration)
+cargo test          # 69 tests (36 unit + 33 integration)
 
 # Release
 cargo build --release
@@ -147,7 +143,7 @@ docker compose down -v     # Tear down + remove volumes
 ```
 
 The environment includes:
-- **Kafka broker** — KRaft mode (no ZooKeeper), Jolokia on port 8778
+- **Kafka broker** — KRaft mode (no ZooKeeper), port 9092
 - **Traffic simulator** — 5 producers, 4 consumer groups, 5 topics with realistic rates and intentional lag
 
 ## Project Structure
@@ -160,11 +156,10 @@ src/
   error.rs                    KfwError enum
   collector/
     mod.rs                    Background poll loop
-    admin_client.rs           Kafka AdminClient wrapper
-    jmx_scraper.rs            Jolokia JMX metric scraper
+    admin_client.rs           Kafka AdminClient + watermark rate computation
   aggregator/
     mod.rs                    Aggregation entry point
-    topology.rs               Graph construction algorithm
+    topology.rs               Graph construction algorithm (7 steps)
     identity.rs               App identity resolution
   api/
     routes.rs                 REST endpoints
@@ -177,7 +172,7 @@ src/
 config/
   app-mappings.yaml           Identity mapping config
 docker/
-  kafka.Dockerfile            Kafka + Jolokia image
+  kafka.Dockerfile            Kafka broker image
   simulator/                  Python traffic generator
 tests/
   integration_tests.rs        Integration tests

@@ -3,17 +3,16 @@
 ## Phase 1 — MVP (Complete ✓)
 
 ### Backend
-- [x] Config: CLI args + env vars (Kafka, JMX, SASL/SSL, server, layout)
+- [x] Config: CLI args + env vars (Kafka, SASL/SSL, server, layout)
 - [x] Error handling: KfwError enum with actix ResponseError
 - [x] Models: TopologyGraph, nodes, edges, WsMessage protocol, AppMappingConfig
 - [x] Kafka AdminClient: topics, consumer groups, members, lag computation
-- [x] JMX scraper: per-topic rates, per-client produce/fetch rates via Jolokia
 - [x] Identity resolution: glob-pattern app-mappings.yaml, suffix stripping, fallback chain
-- [x] Topology aggregator: graph construction from AdminClient + JMX data
+- [x] Topology aggregator: graph construction from AdminClient data
 - [x] REST API: /api/topology, /api/metrics/{app_id}, /api/health, /api/config
 - [x] WebSocket: upgrade, initial snapshot, broadcast to all clients
 - [x] Frontend serving: build.rs assembly, include_str! embedding, catch-all route
-- [x] 42 unit tests across all modules
+- [x] 36 unit tests across all modules
 
 ### Frontend
 - [x] Sankey flow view: 3-column layout, animated Bezier flows, rate labels, lag badges
@@ -25,7 +24,7 @@
 - [x] Dark theme with comprehensive design tokens
 
 ### Infrastructure
-- [x] Docker: KRaft Kafka + Jolokia + Python traffic simulator
+- [x] Docker: KRaft Kafka + Python traffic simulator
 - [x] App identity mapping config (5 apps)
 - [x] Integration tests (33 tests)
 - [x] `run.sh` launch helper (--dev, --docker, --full modes)
@@ -52,13 +51,44 @@
 ### Infrastructure Fixes
 - [x] `run.sh --full` clears all Kafka topics/data via `docker compose down -v`
 
+## Phase 1.2 — JMX Removal & Rate Simplification (Complete ✓)
+
+### Backend
+- [x] Remove Jolokia JMX scraper entirely (deleted jmx_scraper.rs)
+- [x] Remove `reqwest` HTTP client dependency (was only used for Jolokia)
+- [x] Remove `Jmx` error variant and reqwest From impl from KfwError
+- [x] Remove `kafka_jmx_endpoints` config field from AppConfig
+- [x] Remove `JmxMetrics` and `ClientRate` types from models
+- [x] Add watermark-based rate computation to KafkaCollector (prev_watermarks + prev_poll_time)
+- [x] Move `topic_rates` into KafkaSnapshot (was separate JmxMetrics param)
+- [x] Simplify topology builder from 8 steps to 7 (no JMX producer-side discovery)
+- [x] Update build_topology() signature: 2 params (snapshot + mappings) instead of 3
+
+### Frontend
+- [x] Reduce Sankey card font sizes for screen-appropriate text
+  - Producer/Consumer names: 12→10, rates: 17→13, labels: 9→8
+  - Topic names: 13→11, rates: 14→11
+
+### Infrastructure
+- [x] Simplify Docker: plain cp-kafka:7.7.1 (no Jolokia jar, no entrypoint.sh)
+- [x] Remove Jolokia port mapping (8778) from docker-compose.yml
+- [x] Remove KAFKA_OPTS javaagent from docker-compose.yml
+- [x] Delete docker/entrypoint.sh
+
+### Test Impact
+- 69 tests pass (36 unit + 33 integration) — down from 75 due to removed JMX tests
+- Renamed `test_build_topology_with_jmx_topic_rates` → `test_build_topology_with_topic_rates`
+- Removed `KfwError::Jmx` assertion test
+
 ### Known Limitations (Acceptable for MVP)
 - Sparklines use random placeholder data (no historical metric storage yet)
 - Partition lag heatmap uses default green (no per-partition data in panel yet)
 - Cluster badge shows "..." (cluster name not fetched)
 - Member partition assignments stubbed (rdkafka limitation; lag-based discovery compensates)
 - Only `topology_snapshot` WS messages sent (no incremental `metrics_update` or `topology_diff`)
-- JMX topic rates distributed evenly across producers/consumers (no per-client breakdown without quotas)
+- Watermark rates distributed evenly across edges (no per-client breakdown from watermarks)
+- Byte rates not available from watermarks (only message counts)
+- First poll shows 0 rates (no previous watermark baseline); rates appear on second poll
 
 ## Phase 2 — Enhanced Metrics
 
@@ -66,7 +96,6 @@
 - [ ] Real sparklines: serve historical rate data via REST, render in frontend
 - [ ] Incremental `metrics_update` WebSocket messages (lightweight number-only updates)
 - [ ] `topology_diff` WebSocket messages (add/remove nodes/edges without full snapshot)
-- [ ] Per-client-id JMX metrics for producer-to-topic edge attribution
 - [ ] Partition-level lag data in the detail panel heatmap
 - [ ] Hover-highlight: dim all flows except the hovered one
 - [ ] Edge width animation on metric change
@@ -104,14 +133,13 @@ Mockup HTML files exist for all three views:
 
 ## Testing Plan
 
-### Unit Tests (42 existing)
+### Unit Tests (36 existing)
 - Config validation and credential redaction
 - Error type status codes and conversions
 - Model serialization roundtrips
-- JMX MBean name parsing
 - Identity resolution (all fallback levels)
 - Topology graph construction (nodes, edges, lag)
-- Topic JMX rate distribution to edges
+- Topic watermark rate distribution to edges
 
 ### Integration Tests (33 existing)
 - HTTP server startup and route handling
@@ -128,7 +156,8 @@ Mockup HTML files exist for all three views:
 4. Switch between Sankey/Dashboard views
 5. Click nodes to inspect detail panel
 6. Verify lag badges update (analytics-engine should show lag)
-7. Stop/start simulator to verify topology updates
+7. Verify non-zero msg/s rates appear after ~10 seconds (second poll cycle)
+8. Stop/start simulator to verify topology updates
 
 ## File Checklist for New Features
 
