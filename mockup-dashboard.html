@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>KafkaWorkflow — Dashboard Grid View</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif; background:#09090b; color:#e4e4e7; overflow-y:auto; min-height:100vh; }
+
+.topbar { display:flex; align-items:center; gap:14px; padding:10px 24px; background:#18181b; border-bottom:1px solid #27272a; height:52px; position:sticky; top:0; z-index:10; }
+.logo { font-weight:700; font-size:17px; color:#fafafa; }
+.logo span { color:#71717a; font-weight:400; }
+.cluster { background:#1e1b4b; color:#a78bfa; padding:3px 10px; border-radius:12px; font-size:11px; font-weight:600; border:1px solid #312e81; }
+.spacer { flex:1; }
+.tab { padding:5px 12px; font-size:11px; font-weight:500; color:#71717a; border:1px solid #27272a; border-radius:6px; cursor:pointer; }
+.tab.active { background:#27272a; color:#fafafa; border-color:#3f3f46; }
+.stat { text-align:center; padding:0 12px; border-left:1px solid #27272a; }
+.stat .v { font-size:15px; font-weight:700; color:#fafafa; }
+.stat .l { font-size:8px; color:#71717a; text-transform:uppercase; letter-spacing:.5px; }
+.live { display:flex; align-items:center; gap:5px; font-size:11px; color:#22c55e; font-weight:600; }
+.ldot { width:7px; height:7px; background:#22c55e; border-radius:50%; box-shadow:0 0 6px #22c55e; animation:p 2s infinite; }
+@keyframes p{0%,100%{opacity:1}50%{opacity:.3}}
+
+.content { padding:24px; }
+
+/* Summary cards row */
+.summary-row { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:24px; }
+.summary-card { background:#18181b; border:1px solid #27272a; border-radius:12px; padding:16px 20px; }
+.summary-card .sc-label { font-size:10px; color:#71717a; text-transform:uppercase; letter-spacing:.6px; font-weight:600; }
+.summary-card .sc-val { font-size:28px; font-weight:700; color:#fafafa; margin-top:4px; font-variant-numeric:tabular-nums; }
+.summary-card .sc-sub { font-size:11px; color:#52525b; margin-top:2px; }
+.summary-card .sc-trend { display:inline-block; font-size:10px; font-weight:600; padding:1px 6px; border-radius:6px; margin-left:6px; }
+.trend-up { background:#052e16; color:#4ade80; }
+.trend-down { background:#450a0a; color:#fca5a5; }
+.trend-flat { background:#27272a; color:#a1a1aa; }
+
+/* Section label */
+.section-title { font-size:12px; font-weight:700; color:#71717a; text-transform:uppercase; letter-spacing:1px; margin-bottom:12px; padding-left:2px; }
+
+/* App cards grid */
+.app-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:14px; margin-bottom:28px; }
+.app-card { background:#18181b; border:1px solid #27272a; border-radius:12px; padding:18px 20px; transition:all .15s; }
+.app-card:hover { border-color:#3f3f46; }
+.app-card .ac-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+.app-card .ac-name { font-size:13px; font-weight:600; display:flex; align-items:center; gap:8px; }
+.app-card .ac-name .dot { width:10px; height:10px; border-radius:50%; }
+.app-card .ac-role { font-size:9px; padding:2px 8px; border-radius:8px; font-weight:600; text-transform:uppercase; letter-spacing:.4px; }
+.role-producer { background:#172554; color:#60a5fa; }
+.role-consumer { background:#052e16; color:#4ade80; }
+.role-both { background:#1e1b4b; color:#a78bfa; }
+
+.ac-metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+.ac-metric { background:#09090b; border-radius:8px; padding:10px 12px; }
+.ac-metric .am-label { font-size:9px; color:#52525b; text-transform:uppercase; letter-spacing:.5px; font-weight:600; }
+.ac-metric .am-value { font-size:20px; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; }
+.ac-metric .am-unit { font-size:10px; color:#52525b; }
+
+/* Mini sparkline */
+.ac-spark { width:100%; height:36px; background:#09090b; border-radius:6px; overflow:hidden; }
+.ac-spark svg { width:100%; height:100%; }
+
+/* Topics connections */
+.ac-topics { display:flex; flex-wrap:wrap; gap:4px; margin-top:10px; }
+.ac-topic-tag { font-size:9px; padding:2px 8px; border-radius:6px; font-weight:600; background:#1c1500; color:#fbbf24; border:1px solid #422006; }
+
+/* Lag indicator */
+.ac-lag { display:flex; align-items:center; gap:4px; margin-top:8px; font-size:10px; }
+.lag-dot { width:6px; height:6px; border-radius:50%; }
+.lag-ok { background:#22c55e; }
+.lag-warn { background:#eab308; }
+.lag-crit { background:#ef4444; animation:lagpulse 1s infinite; }
+@keyframes lagpulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.5)}50%{box-shadow:0 0 0 4px rgba(239,68,68,0)}}
+
+/* Topic cards */
+.topic-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:14px; margin-bottom:28px; }
+.topic-card { background:#18181b; border:1px solid #27272a; border-radius:12px; padding:16px 18px; transition:all .15s; }
+.topic-card:hover { border-color:#f59e0b; }
+.topic-card .tc-name { font-size:13px; font-weight:700; color:#fbbf24; margin-bottom:2px; }
+.topic-card .tc-info { font-size:10px; color:#71717a; margin-bottom:10px; }
+.topic-card .tc-rate { font-size:22px; font-weight:700; color:#fafafa; font-variant-numeric:tabular-nums; }
+.topic-card .tc-unit { font-size:10px; color:#52525b; }
+.tc-bar { height:4px; background:#27272a; border-radius:2px; margin-top:10px; overflow:hidden; }
+.tc-bar-fill { height:100%; border-radius:2px; }
+
+/* Partition strip */
+.tc-partitions { display:flex; gap:2px; margin-top:8px; }
+.tc-part { flex:1; height:6px; border-radius:2px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">KafkaWorkflow <span>Dashboard</span></div>
+  <div class="cluster">prod-us-east</div>
+  <div class="tab">Topology</div>
+  <div class="tab active">Dashboard</div>
+  <div class="tab">Sankey</div>
+  <div class="spacer"></div>
+  <div class="stat"><div class="v">7</div><div class="l">Apps</div></div>
+  <div class="stat"><div class="v">5</div><div class="l">Topics</div></div>
+  <div class="live"><div class="ldot"></div>LIVE</div>
+</div>
+
+<div class="content">
+
+  <!-- Summary Row -->
+  <div class="summary-row">
+    <div class="summary-card">
+      <div class="sc-label">Total Throughput</div>
+      <div class="sc-val">4,872 <span style="font-size:14px;color:#52525b">msg/s</span></div>
+      <div class="sc-sub">6.8 MB/s <span class="sc-trend trend-up">+3.2%</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="sc-label">Total Consumer Lag</div>
+      <div class="sc-val" style="color:#fca5a5">4,216</div>
+      <div class="sc-sub">across 5 consumer groups <span class="sc-trend trend-down">+1.8%</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="sc-label">Active Producers</div>
+      <div class="sc-val">4</div>
+      <div class="sc-sub">sending to 5 topics <span class="sc-trend trend-flat">stable</span></div>
+    </div>
+    <div class="summary-card">
+      <div class="sc-label">Active Consumers</div>
+      <div class="sc-val">5</div>
+      <div class="sc-sub">across 5 consumer groups <span class="sc-trend trend-flat">stable</span></div>
+    </div>
+  </div>
+
+  <!-- Applications -->
+  <div class="section-title">Applications</div>
+  <div class="app-grid">
+
+    <!-- Order Service -->
+    <div class="app-card">
+      <div class="ac-header">
+        <div class="ac-name"><div class="dot" style="background:#8b5cf6"></div> Order Service</div>
+        <div class="ac-role role-both">Producer + Consumer</div>
+      </div>
+      <div class="ac-metrics">
+        <div class="ac-metric">
+          <div class="am-label">Producing</div>
+          <div class="am-value" style="color:#93c5fd">1,550 <span class="am-unit">msg/s</span></div>
+        </div>
+        <div class="ac-metric">
+          <div class="am-label">Consuming</div>
+          <div class="am-value" style="color:#6ee7b7">420 <span class="am-unit">msg/s</span></div>
+        </div>
+      </div>
+      <div class="ac-spark">
+        <svg viewBox="0 0 320 36" preserveAspectRatio="none">
+          <defs><linearGradient id="sg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8b5cf6" stop-opacity=".3"/><stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/></linearGradient></defs>
+          <path d="M0,28 15,25 30,22 45,24 60,18 75,20 90,14 105,10 120,12 135,8 150,10 165,6 180,8 195,12 210,10 225,6 240,4 255,8 270,10 285,6 300,3 315,5 320,4 L320,36 0,36Z" fill="url(#sg1)"/>
+          <path d="M0,28 15,25 30,22 45,24 60,18 75,20 90,14 105,10 120,12 135,8 150,10 165,6 180,8 195,12 210,10 225,6 240,4 255,8 270,10 285,6 300,3 315,5 320,4" fill="none" stroke="#8b5cf6" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="ac-topics">
+        <div class="ac-topic-tag">orders (1,240/s out)</div>
+        <div class="ac-topic-tag">order-events (310/s out)</div>
+        <div class="ac-topic-tag">inventory-updates (420/s in)</div>
+      </div>
+      <div class="ac-lag"><div class="lag-dot lag-ok"></div> <span style="color:#71717a">Lag:</span> <span style="font-weight:600;color:#4ade80">3</span></div>
+    </div>
+
+    <!-- Payment Service -->
+    <div class="app-card">
+      <div class="ac-header">
+        <div class="ac-name"><div class="dot" style="background:#8b5cf6"></div> Payment Service</div>
+        <div class="ac-role role-both">Producer + Consumer</div>
+      </div>
+      <div class="ac-metrics">
+        <div class="ac-metric">
+          <div class="am-label">Producing</div>
+          <div class="am-value" style="color:#93c5fd">1,070 <span class="am-unit">msg/s</span></div>
+        </div>
+        <div class="ac-metric">
+          <div class="am-label">Consuming</div>
+          <div class="am-value" style="color:#6ee7b7">1,240 <span class="am-unit">msg/s</span></div>
+        </div>
+      </div>
+      <div class="ac-spark">
+        <svg viewBox="0 0 320 36" preserveAspectRatio="none">
+          <defs><linearGradient id="sg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#8b5cf6" stop-opacity=".3"/><stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/></linearGradient></defs>
+          <path d="M0,30 15,28 30,24 45,26 60,20 75,18 90,22 105,16 120,14 135,16 150,12 165,14 180,10 195,8 210,12 225,10 240,6 255,8 270,10 285,8 300,4 315,6 320,5 L320,36 0,36Z" fill="url(#sg2)"/>
+          <path d="M0,30 15,28 30,24 45,26 60,20 75,18 90,22 105,16 120,14 135,16 150,12 165,14 180,10 195,8 210,12 225,10 240,6 255,8 270,10 285,8 300,4 315,6 320,5" fill="none" stroke="#8b5cf6" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="ac-topics">
+        <div class="ac-topic-tag">payments (890/s out)</div>
+        <div class="ac-topic-tag">notifications (180/s out)</div>
+        <div class="ac-topic-tag">orders (1,240/s in)</div>
+      </div>
+      <div class="ac-lag"><div class="lag-dot lag-ok"></div> <span style="color:#71717a">Lag:</span> <span style="font-weight:600;color:#4ade80">0</span></div>
+    </div>
+
+    <!-- Analytics Pipeline -->
+    <div class="app-card" style="border-color:#7f1d1d;">
+      <div class="ac-header">
+        <div class="ac-name"><div class="dot" style="background:#10b981"></div> Analytics Pipeline</div>
+        <div class="ac-role role-consumer">Consumer</div>
+      </div>
+      <div class="ac-metrics">
+        <div class="ac-metric" style="grid-column:span 2;">
+          <div class="am-label">Consuming</div>
+          <div class="am-value" style="color:#6ee7b7">1,860 <span class="am-unit">msg/s</span></div>
+        </div>
+      </div>
+      <div class="ac-spark">
+        <svg viewBox="0 0 320 36" preserveAspectRatio="none">
+          <defs><linearGradient id="sg3" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ef4444" stop-opacity=".3"/><stop offset="100%" stop-color="#ef4444" stop-opacity="0"/></linearGradient></defs>
+          <path d="M0,20 15,18 30,16 45,18 60,14 75,16 90,12 105,10 120,12 135,14 150,16 165,14 180,12 195,14 210,16 225,18 240,16 255,14 270,16 285,18 300,16 315,14 320,15 L320,36 0,36Z" fill="url(#sg3)"/>
+          <path d="M0,20 15,18 30,16 45,18 60,14 75,16 90,12 105,10 120,12 135,14 150,16 165,14 180,12 195,14 210,16 225,18 240,16 255,14 270,16 285,18 300,16 315,14 320,15" fill="none" stroke="#ef4444" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="ac-topics">
+        <div class="ac-topic-tag">orders (1,550/s in)</div>
+        <div class="ac-topic-tag">order-events (310/s in)</div>
+      </div>
+      <div class="ac-lag"><div class="lag-dot lag-crit"></div> <span style="color:#71717a">Lag:</span> <span style="font-weight:600;color:#fca5a5">4,201</span> <span style="font-size:9px;color:#71717a;margin-left:4px;">growing +2/s</span></div>
+    </div>
+
+    <!-- Backfill Job -->
+    <div class="app-card">
+      <div class="ac-header">
+        <div class="ac-name"><div class="dot" style="background:#3b82f6"></div> Backfill Job</div>
+        <div class="ac-role role-producer">Producer</div>
+      </div>
+      <div class="ac-metrics">
+        <div class="ac-metric" style="grid-column:span 2;">
+          <div class="am-label">Producing</div>
+          <div class="am-value" style="color:#93c5fd">312 <span class="am-unit">msg/s</span></div>
+        </div>
+      </div>
+      <div class="ac-spark">
+        <svg viewBox="0 0 320 36" preserveAspectRatio="none">
+          <defs><linearGradient id="sg4" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3b82f6" stop-opacity=".3"/><stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/></linearGradient></defs>
+          <path d="M0,26 20,24 40,22 60,24 80,22 100,20 120,22 140,20 160,18 180,20 200,18 220,16 240,18 260,16 280,18 300,16 320,14 L320,36 0,36Z" fill="url(#sg4)"/>
+          <path d="M0,26 20,24 40,22 60,24 80,22 100,20 120,22 140,20 160,18 180,20 200,18 220,16 240,18 260,16 280,18 300,16 320,14" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="ac-topics"><div class="ac-topic-tag">orders (312/s out)</div></div>
+    </div>
+
+    <!-- Fraud Detection -->
+    <div class="app-card">
+      <div class="ac-header">
+        <div class="ac-name"><div class="dot" style="background:#10b981"></div> Fraud Detection</div>
+        <div class="ac-role role-consumer">Consumer</div>
+      </div>
+      <div class="ac-metrics">
+        <div class="ac-metric" style="grid-column:span 2;">
+          <div class="am-label">Consuming</div>
+          <div class="am-value" style="color:#6ee7b7">310 <span class="am-unit">msg/s</span></div>
+        </div>
+      </div>
+      <div class="ac-spark">
+        <svg viewBox="0 0 320 36" preserveAspectRatio="none">
+          <defs><linearGradient id="sg5" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#10b981" stop-opacity=".3"/><stop offset="100%" stop-color="#10b981" stop-opacity="0"/></linearGradient></defs>
+          <path d="M0,22 20,20 40,18 60,20 80,16 100,18 120,14 140,16 160,14 180,12 200,14 220,12 240,10 260,12 280,10 300,8 320,10 L320,36 0,36Z" fill="url(#sg5)"/>
+          <path d="M0,22 20,20 40,18 60,20 80,16 100,18 120,14 140,16 160,14 180,12 200,14 220,12 240,10 260,12 280,10 300,8 320,10" fill="none" stroke="#10b981" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="ac-topics"><div class="ac-topic-tag">orders (310/s in)</div></div>
+      <div class="ac-lag"><div class="lag-dot lag-warn"></div> <span style="color:#71717a">Lag:</span> <span style="font-weight:600;color:#fbbf24">12</span></div>
+    </div>
+
+    <!-- Inventory Service -->
+    <div class="app-card">
+      <div class="ac-header">
+        <div class="ac-name"><div class="dot" style="background:#3b82f6"></div> Inventory Service</div>
+        <div class="ac-role role-producer">Producer</div>
+      </div>
+      <div class="ac-metrics">
+        <div class="ac-metric" style="grid-column:span 2;">
+          <div class="am-label">Producing</div>
+          <div class="am-value" style="color:#93c5fd">420 <span class="am-unit">msg/s</span></div>
+        </div>
+      </div>
+      <div class="ac-spark">
+        <svg viewBox="0 0 320 36" preserveAspectRatio="none">
+          <defs><linearGradient id="sg6" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3b82f6" stop-opacity=".3"/><stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/></linearGradient></defs>
+          <path d="M0,24 20,22 40,20 60,22 80,18 100,20 120,16 140,14 160,16 180,14 200,12 220,14 240,12 260,10 280,12 300,10 320,8 L320,36 0,36Z" fill="url(#sg6)"/>
+          <path d="M0,24 20,22 40,20 60,22 80,18 100,20 120,16 140,14 160,16 180,14 200,12 220,14 240,12 260,10 280,12 300,10 320,8" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="ac-topics"><div class="ac-topic-tag">inventory-updates (420/s out)</div></div>
+    </div>
+
+  </div>
+
+  <!-- Topics -->
+  <div class="section-title">Topics</div>
+  <div class="topic-grid">
+    <div class="topic-card">
+      <div class="tc-name">orders</div>
+      <div class="tc-info">12 partitions &middot; RF 3 &middot; 7d retention</div>
+      <div class="tc-rate">1,552 <span class="tc-unit">msg/s</span></div>
+      <div class="tc-bar"><div class="tc-bar-fill" style="width:100%;background:linear-gradient(90deg,#f59e0b,#d97706)"></div></div>
+      <div class="tc-partitions">
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#422006"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#450a0a"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#422006"></div>
+        <div class="tc-part" style="background:#450a0a"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+      </div>
+    </div>
+    <div class="topic-card">
+      <div class="tc-name">payments</div>
+      <div class="tc-info">8 partitions &middot; RF 3 &middot; 7d retention</div>
+      <div class="tc-rate">890 <span class="tc-unit">msg/s</span></div>
+      <div class="tc-bar"><div class="tc-bar-fill" style="width:57%;background:linear-gradient(90deg,#f59e0b,#d97706)"></div></div>
+      <div class="tc-partitions">
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+      </div>
+    </div>
+    <div class="topic-card">
+      <div class="tc-name">inventory-updates</div>
+      <div class="tc-info">6 partitions &middot; RF 3 &middot; 3d retention</div>
+      <div class="tc-rate">420 <span class="tc-unit">msg/s</span></div>
+      <div class="tc-bar"><div class="tc-bar-fill" style="width:27%;background:linear-gradient(90deg,#f59e0b,#d97706)"></div></div>
+      <div class="tc-partitions">
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+      </div>
+    </div>
+    <div class="topic-card">
+      <div class="tc-name">order-events</div>
+      <div class="tc-info">4 partitions &middot; RF 3 &middot; 7d retention</div>
+      <div class="tc-rate">310 <span class="tc-unit">msg/s</span></div>
+      <div class="tc-bar"><div class="tc-bar-fill" style="width:20%;background:linear-gradient(90deg,#f59e0b,#d97706)"></div></div>
+      <div class="tc-partitions">
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+      </div>
+    </div>
+    <div class="topic-card">
+      <div class="tc-name">notifications</div>
+      <div class="tc-info">3 partitions &middot; RF 3 &middot; 1d retention</div>
+      <div class="tc-rate">180 <span class="tc-unit">msg/s</span></div>
+      <div class="tc-bar"><div class="tc-bar-fill" style="width:12%;background:linear-gradient(90deg,#f59e0b,#d97706)"></div></div>
+      <div class="tc-partitions">
+        <div class="tc-part" style="background:#052e16"></div><div class="tc-part" style="background:#052e16"></div>
+        <div class="tc-part" style="background:#052e16"></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

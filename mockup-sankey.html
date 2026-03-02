@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>KafkaWorkflow — Sankey Flow</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif; background:#0a0a1a; color:#e2e8f0; overflow:hidden; height:100vh; }
+
+.topbar { display:flex; align-items:center; gap:12px; padding:8px 20px; background:#101028; border-bottom:1px solid #1e1e3a; height:44px; }
+.logo { font-weight:700; font-size:15px; color:#e2e8f0; }
+.logo span { color:#64748b; font-weight:400; }
+.cluster { background:#1e1b4b; color:#a78bfa; padding:2px 9px; border-radius:10px; font-size:10px; font-weight:600; border:1px solid #312e81; }
+.spacer { flex:1; }
+.stat { text-align:center; padding:0 10px; border-left:1px solid #1e1e3a; }
+.stat .v { font-size:14px; font-weight:700; color:#f1f5f9; }
+.stat .l { font-size:8px; color:#64748b; text-transform:uppercase; letter-spacing:.5px; }
+.ldot { width:7px; height:7px; background:#22c55e; border-radius:50%; box-shadow:0 0 6px #22c55e; animation:pulse 2s infinite; display:inline-block; }
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+
+.main { display:flex; height:calc(100vh - 44px); }
+.canvas { flex:1; position:relative; overflow:hidden; }
+
+/* Side panel */
+.side { width:260px; background:#0d0d20; border-left:1px solid #1e1e3a; padding:14px 16px; overflow-y:auto; font-size:11px; flex-shrink:0; }
+.side h3 { font-size:13px; font-weight:700; color:#f59e0b; margin-bottom:2px; }
+.side .sub { font-size:9px; color:#64748b; margin-bottom:12px; }
+.sl { font-size:8px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:.7px; margin:10px 0 5px; }
+.mr { display:flex; justify-content:space-between; padding:2px 0; }
+.mr .k { color:#94a3b8; }
+.mr .v { font-weight:600; font-variant-numeric:tabular-nums; }
+.mc { width:100%; height:40px; background:#111127; border-radius:5px; margin:5px 0; overflow:hidden; }
+.mc svg { width:100%; height:100%; }
+.hs { display:flex; gap:2px; flex-wrap:wrap; }
+.hc { width:18px; height:18px; border-radius:3px; display:flex; align-items:center; justify-content:center; font-size:6px; font-weight:700; }
+
+/* Flow animation */
+.fl { animation:fl 1.8s linear infinite; }
+.flf { animation:fl .8s linear infinite; }
+@keyframes fl { to { stroke-dashoffset:-30; } }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">KafkaWorkflow <span>Sankey Flow</span></div>
+  <div class="cluster">prod-us-east</div>
+  <div class="spacer"></div>
+  <div class="stat"><div class="v">7</div><div class="l">Apps</div></div>
+  <div class="stat"><div class="v">5</div><div class="l">Topics</div></div>
+  <div class="stat"><div class="v">4,872</div><div class="l">msg/s</div></div>
+  <div class="stat"><div class="v">1.8 GB</div><div class="l">/hr</div></div>
+  <div style="display:flex;align-items:center;gap:5px;font-size:11px;color:#22c55e;font-weight:600;"><div class="ldot"></div>LIVE</div>
+</div>
+
+<div class="main">
+  <div class="canvas"><svg id="s" xmlns="http://www.w3.org/2000/svg"></svg></div>
+  <div class="side">
+    <h3>orders</h3>
+    <div class="sub">Topic · 12 partitions · RF 3</div>
+    <div class="sl">Throughput</div>
+    <div class="mr"><span class="k">Messages In</span><span class="v">1,552 msg/s</span></div>
+    <div class="mr"><span class="k">Bytes In</span><span class="v">2.1 MB/s</span></div>
+    <div class="mr"><span class="k">Bytes Out</span><span class="v">6.3 MB/s</span></div>
+    <div class="sl">5-Min Trend</div>
+    <div class="mc"><svg viewBox="0 0 260 40" preserveAspectRatio="none"><defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f59e0b" stop-opacity=".3"/><stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/></linearGradient></defs><path d="M0,32 13,30 26,26 39,27 52,22 65,24 78,18 91,15 104,17 117,13 130,15 143,10 156,8 169,10 182,6 195,8 208,11 221,9 234,5 247,7 260,4L260,40 0,40Z" fill="url(#g1)"/><path d="M0,32 13,30 26,26 39,27 52,22 65,24 78,18 91,15 104,17 117,13 130,15 143,10 156,8 169,10 182,6 195,8 208,11 221,9 234,5 247,7 260,4" fill="none" stroke="#f59e0b" stroke-width="1.5"/></svg></div>
+    <div class="sl">Producers → orders</div>
+    <div class="mr"><span class="k" style="color:#f59e0b">● Order Service</span><span class="v">1,240 msg/s</span></div>
+    <div class="mr"><span class="k" style="color:#f59e0b">● Backfill Job</span><span class="v">312 msg/s</span></div>
+    <div class="sl">orders → Consumers</div>
+    <div class="mr"><span class="k" style="color:#34d399">● Payment Service</span><span class="v" style="color:#4ade80">lag 0</span></div>
+    <div class="mr"><span class="k" style="color:#fca5a5">● Analytics Pipeline</span><span class="v" style="color:#fca5a5">lag 4,201</span></div>
+    <div class="mr"><span class="k" style="color:#34d399">● Fraud Detection</span><span class="v" style="color:#fbbf24">lag 12</span></div>
+    <div class="sl">Partition Lag</div>
+    <div class="hs">
+      <div class="hc" style="background:#052e16;color:#4ade80">0</div><div class="hc" style="background:#052e16;color:#4ade80">0</div>
+      <div class="hc" style="background:#422006;color:#fbbf24">84</div><div class="hc" style="background:#052e16;color:#4ade80">2</div>
+      <div class="hc" style="background:#450a0a;color:#fca5a5">3k</div><div class="hc" style="background:#052e16;color:#4ade80">0</div>
+      <div class="hc" style="background:#052e16;color:#4ade80">1</div><div class="hc" style="background:#422006;color:#fbbf24">201</div>
+      <div class="hc" style="background:#450a0a;color:#fca5a5">890</div><div class="hc" style="background:#052e16;color:#4ade80">0</div>
+      <div class="hc" style="background:#052e16;color:#4ade80">3</div><div class="hc" style="background:#052e16;color:#4ade80">0</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const svg = document.getElementById('s');
+// Fixed viewBox for consistent layout regardless of container size
+const W = 1050, H = 680;
+svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+// ─── Topic colors: THE key visual language ───
+// Both produce and consume lines for a topic share the same color
+const TC = {
+  orders:              '#f59e0b',
+  payments:            '#a78bfa',
+  'inventory-updates': '#34d399',
+  'order-events':      '#38bdf8',
+  notifications:       '#fb923c',
+};
+const TBG = {
+  orders:              '#2a1a00',
+  payments:            '#1a1530',
+  'inventory-updates': '#05200f',
+  'order-events':      '#0a1828',
+  notifications:       '#2a1200',
+};
+
+// ─── Layout: 3 columns, filling the viewport ───
+const PAD_T = 40, PAD_B = 50;
+const COL_L = W * 0.15;   // producers
+const COL_M = W * 0.50;   // topics
+const COL_R = W * 0.85;   // consumers
+const CW = 150, CH = 58;  // card size
+const TW = 145, TH = 62;  // topic size
+
+// ─── Data: ordered to MINIMIZE crossings ───
+// Producers ordered by their primary target topic position
+const prods = [
+  { id:'Order Service',     rate:1550, color:'#8b5cf6', role:'P+C', topics:['orders','order-events'] },
+  { id:'Backfill Job',      rate:312,  color:'#3b82f6', role:'P',   topics:['orders'] },
+  { id:'Payment Service',   rate:1070, color:'#8b5cf6', role:'P+C', topics:['payments','notifications'] },
+  { id:'Inventory Service', rate:420,  color:'#3b82f6', role:'P',   topics:['inventory-updates'] },
+];
+
+const topics = [
+  { id:'orders',             p:12, rate:1552 },
+  { id:'payments',           p:8,  rate:890  },
+  { id:'inventory-updates',  p:6,  rate:420  },
+  { id:'order-events',       p:4,  rate:310  },
+  { id:'notifications',      p:3,  rate:180  },
+];
+
+// Consumers ordered to minimize crossings from their primary source
+const cons = [
+  { id:'Payment Service',    rate:1240, color:'#8b5cf6', role:'P+C', sources:['orders'] },
+  { id:'Analytics Pipeline', rate:1860, color:'#10b981', role:'C',   sources:['orders','order-events'] },
+  { id:'Fraud Detection',    rate:310,  color:'#10b981', role:'C',   sources:['orders'] },
+  { id:'Order Service',      rate:420,  color:'#8b5cf6', role:'P+C', sources:['inventory-updates'] },
+  { id:'Notification Svc',   rate:180,  color:'#10b981', role:'C',   sources:['notifications'] },
+];
+
+const flows = [
+  // produce
+  { f:'Order Service',     t:'orders',            r:1240, topic:'orders' },
+  { f:'Order Service',     t:'order-events',      r:310,  topic:'order-events' },
+  { f:'Backfill Job',      t:'orders',            r:312,  topic:'orders' },
+  { f:'Payment Service',   t:'payments',          r:890,  topic:'payments' },
+  { f:'Payment Service',   t:'notifications',     r:180,  topic:'notifications' },
+  { f:'Inventory Service', t:'inventory-updates', r:420,  topic:'inventory-updates' },
+  // consume
+  { f:'orders',            t:'Payment Service',    r:1240, topic:'orders',            lag:0    },
+  { f:'orders',            t:'Analytics Pipeline', r:1550, topic:'orders',            lag:4201 },
+  { f:'orders',            t:'Fraud Detection',    r:310,  topic:'orders',            lag:12   },
+  { f:'inventory-updates', t:'Order Service',      r:420,  topic:'inventory-updates', lag:3    },
+  { f:'notifications',     t:'Notification Svc',   r:180,  topic:'notifications',     lag:0    },
+  { f:'order-events',      t:'Analytics Pipeline', r:310,  topic:'order-events',      lag:0    },
+];
+
+// ─── Position nodes: spread evenly across height ───
+function spread(arr, cx, w, h) {
+  const usable = H - PAD_T - PAD_B;
+  const slotH = usable / arr.length;
+  const pos = {};
+  arr.forEach((n, i) => {
+    const cy = PAD_T + slotH * i + slotH / 2;
+    pos[n.id] = { l: cx - w/2, t: cy - h/2, cx, cy, w, h };
+  });
+  return pos;
+}
+
+const PP = spread(prods, COL_L, CW, CH);
+const TP = spread(topics, COL_M, TW, TH);
+const CP = spread(cons, COL_R, CW, CH);
+
+// ─── Port allocator: evenly space exits per node side ───
+const pcnt = {};
+flows.forEach(fl => {
+  const isProd = prods.some(p => p.id === fl.f);
+  if (isProd) {
+    pcnt[fl.f+'R'] = (pcnt[fl.f+'R']||0) + 1;
+    pcnt[fl.t+'L'] = (pcnt[fl.t+'L']||0) + 1;
+  } else {
+    pcnt[fl.f+'R'] = (pcnt[fl.f+'R']||0) + 1;
+    pcnt[fl.t+'L'] = (pcnt[fl.t+'L']||0) + 1;
+  }
+});
+const pidx = {};
+function port(id, side, nh) {
+  const k = id + side;
+  pidx[k] = (pidx[k]||0) + 1;
+  return nh * pidx[k] / (pcnt[k] + 1);
+}
+
+// ─── SVG helpers ───
+function mk(tag, a) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k,v] of Object.entries(a)) e.setAttribute(k,v);
+  return e;
+}
+function txt(x, y, str, attrs) {
+  const t = mk('text', { x, y, ...attrs });
+  t.textContent = str;
+  return t;
+}
+
+// Defs
+const defs = mk('defs', {});
+defs.innerHTML = '<filter id="gl"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
+svg.appendChild(defs);
+
+// ─── Column headers ───
+[[COL_L,'PRODUCERS'],[COL_M,'TOPICS'],[COL_R,'CONSUMERS']].forEach(([x,t]) => {
+  svg.appendChild(txt(x, PAD_T - 16, t, { 'text-anchor':'middle', fill:'#334155', 'font-size':'10', 'font-weight':'700', 'letter-spacing':'1.5' }));
+});
+
+// ─── Subtle vertical guide lines ───
+const gg = mk('g', { opacity:'0.04' });
+[COL_L + CW/2 + 12, COL_M - TW/2 - 12, COL_M + TW/2 + 12, COL_R - CW/2 - 12].forEach(x => {
+  gg.appendChild(mk('line', { x1:x, y1:PAD_T - 8, x2:x, y2:H - PAD_B + 8, stroke:'#94a3b8', 'stroke-width':'1' }));
+});
+svg.appendChild(gg);
+
+// ─── Draw flows ───
+const fg = mk('g', {});
+svg.appendChild(fg);
+
+flows.forEach(fl => {
+  const color = TC[fl.topic];
+  const isProd = prods.some(p => p.id === fl.f);
+  let x1, y1, x2, y2, fromN, toN;
+
+  if (isProd) {
+    fromN = PP[fl.f]; toN = TP[fl.t];
+    x1 = fromN.l + fromN.w; y1 = fromN.t + port(fl.f, 'R', fromN.h);
+    x2 = toN.l;             y2 = toN.t + port(fl.t, 'L', toN.h);
+  } else {
+    fromN = TP[fl.f]; toN = CP[fl.t];
+    x1 = fromN.l + fromN.w; y1 = fromN.t + port(fl.f, 'R', fromN.h);
+    x2 = toN.l;             y2 = toN.t + port(fl.t, 'L', toN.h);
+  }
+
+  const w = Math.max(2.5, 1.5 + 3 * Math.log(1 + fl.r / 200));
+  const crit = fl.lag > 1000;
+  const op = crit ? 0.7 : 0.4;
+  const anim = fl.r > 800 ? 'flf' : 'fl';
+  const dash = `${Math.round(w*3)} ${Math.round(w*2)}`;
+
+  // Bezier
+  const pull = (x2 - x1) * 0.5;
+  const d = `M${x1},${y1} C${x1+pull},${y1} ${x2-pull},${y2} ${x2},${y2}`;
+
+  // Glow
+  fg.appendChild(mk('path', { d, fill:'none', stroke:color, 'stroke-width':w+5, 'stroke-opacity':op*0.2, 'stroke-linecap':'round', filter:'url(#gl)' }));
+
+  // Main line
+  const p = mk('path', { d, fill:'none', stroke:color, 'stroke-width':w, 'stroke-opacity':op, 'stroke-linecap':'round', 'stroke-dasharray':dash });
+  p.classList.add(anim);
+  fg.appendChild(p);
+
+  // Endpoint dots
+  fg.appendChild(mk('circle', { cx:x1, cy:y1, r:Math.min(3.5, w*0.7), fill:color, opacity:Math.min(1, op+0.35) }));
+  fg.appendChild(mk('circle', { cx:x2, cy:y2, r:Math.min(3.5, w*0.7), fill:color, opacity:Math.min(1, op+0.35) }));
+
+  // ─── Rate label at midpoint ───
+  const mx = (x1+x2)/2, my = (y1+y2)/2;
+  const rStr = (fl.r >= 1000 ? (fl.r/1000).toFixed(1)+'k' : fl.r) + '/s';
+  const lw = rStr.length * 6.2 + 14;
+  fg.appendChild(mk('rect', { x:mx-lw/2, y:my-9, width:lw, height:18, rx:9, fill:crit?'#450a0a':'#0d0d20', opacity:'.93', stroke:color, 'stroke-width':'.8', 'stroke-opacity':'.3' }));
+  fg.appendChild(txt(mx, my+4, rStr, { 'text-anchor':'middle', fill:crit?'#fca5a5':color, 'font-size':'9', 'font-weight':'700' }));
+
+  // ─── Lag badge (consume only) ───
+  if (fl.lag !== undefined && fl.lag > 0) {
+    const ls = fl.lag > 999 ? 'lag '+(fl.lag/1000).toFixed(1)+'k' : 'lag '+fl.lag;
+    const llw = ls.length * 5.2 + 10;
+    const lx = mx + lw/2 + llw/2 + 5;
+    const lc = fl.lag > 1000 ? '#fca5a5' : fl.lag > 50 ? '#fbbf24' : '#6ee7b7';
+    const lb = fl.lag > 1000 ? '#450a0a' : fl.lag > 50 ? '#422006' : '#052e16';
+    fg.appendChild(mk('rect', { x:lx-llw/2, y:my-8, width:llw, height:16, rx:8, fill:lb }));
+    fg.appendChild(txt(lx, my+4, ls, { 'text-anchor':'middle', fill:lc, 'font-size':'8', 'font-weight':'700' }));
+  }
+
+  // ─── Tiny topic-name label near the endpoint (for cross-lines) ───
+  if (isProd) {
+    // Near topic end: show topic name faintly
+    const nlx = x2 - 8, nly = y2;
+    fg.appendChild(txt(nlx, nly - 6, '→ '+fl.t, { 'text-anchor':'end', fill:color, 'font-size':'7', opacity:'.5' }));
+  } else {
+    // Near consumer end: show source topic name
+    const nlx = x2 - 8, nly = y2;
+    fg.appendChild(txt(nlx, nly - 6, fl.f+' →', { 'text-anchor':'end', fill:color, 'font-size':'7', opacity:'.5' }));
+  }
+});
+
+// ─── Draw producer cards ───
+prods.forEach(p => {
+  const n = PP[p.id]; const g = mk('g', {});
+  // Card bg
+  g.appendChild(mk('rect', { x:n.l, y:n.t, width:n.w, height:n.h, rx:8, fill:'#111127', stroke:p.color, 'stroke-width':'1.5', 'stroke-opacity':'.5' }));
+  // Role badge
+  const rb = p.role==='P+C'?'#1e1b4b':'#0c1a2e', rc = p.role==='P+C'?'#a78bfa':'#60a5fa';
+  g.appendChild(mk('rect', { x:n.l+n.w-32, y:n.t+5, width:28, height:14, rx:7, fill:rb }));
+  g.appendChild(txt(n.l+n.w-18, n.t+15, p.role, { 'text-anchor':'middle', fill:rc, 'font-size':'8', 'font-weight':'700' }));
+  // Name
+  g.appendChild(txt(n.l+12, n.t+18, p.id, { fill:'#e2e8f0', 'font-size':'12', 'font-weight':'600' }));
+  // Rate
+  g.appendChild(txt(n.l+12, n.t+37, p.rate.toLocaleString(), { fill:p.color, 'font-size':'17', 'font-weight':'700' }));
+  g.appendChild(txt(n.l+12+String(p.rate.toLocaleString()).length*10+3, n.t+37, 'msg/s out', { fill:'#52525b', 'font-size':'9' }));
+  // Topic color dots (shows which topics this producer connects to)
+  let dx = n.l + 12;
+  p.topics.forEach(tid => {
+    g.appendChild(mk('circle', { cx:dx+4, cy:n.t+n.h-8, r:4, fill:TC[tid], opacity:'.7' }));
+    g.appendChild(txt(dx+12, n.t+n.h-5, tid, { fill:TC[tid], 'font-size':'7', opacity:'.6' }));
+    dx += tid.length * 4.5 + 22;
+  });
+  svg.appendChild(g);
+});
+
+// ─── Draw topic nodes ───
+topics.forEach(t => {
+  const n = TP[t.id]; const g = mk('g', {}); const c = TC[t.id]; const bg = TBG[t.id];
+  // Outer glow
+  g.appendChild(mk('rect', { x:n.l-2, y:n.t-2, width:n.w+4, height:n.h+4, rx:12, fill:'none', stroke:c, 'stroke-width':'1', 'stroke-opacity':'.12', filter:'url(#gl)' }));
+  // Main rect
+  g.appendChild(mk('rect', { x:n.l, y:n.t, width:n.w, height:n.h, rx:10, fill:bg, stroke:c, 'stroke-width':'2' }));
+  // Left color stripe
+  g.appendChild(mk('rect', { x:n.l, y:n.t+10, width:4, height:n.h-20, rx:2, fill:c, opacity:'.5' }));
+  // Name
+  g.appendChild(txt(n.cx, n.t+20, t.id, { 'text-anchor':'middle', fill:c, 'font-size':'13', 'font-weight':'700' }));
+  // Info
+  g.appendChild(txt(n.cx, n.t+33, t.p+' partitions · RF 3', { 'text-anchor':'middle', fill:c, 'font-size':'8', opacity:'.5' }));
+  // Rate
+  g.appendChild(txt(n.cx, n.t+50, t.rate.toLocaleString()+' msg/s', { 'text-anchor':'middle', fill:c, 'font-size':'14', 'font-weight':'700' }));
+  svg.appendChild(g);
+});
+
+// ─── Draw consumer cards ───
+cons.forEach(c => {
+  const n = CP[c.id]; const g = mk('g', {});
+  const crit = c.id === 'Analytics Pipeline';
+  g.appendChild(mk('rect', { x:n.l, y:n.t, width:n.w, height:n.h, rx:8, fill:'#111127', stroke:crit?'#7f1d1d':c.color, 'stroke-width':'1.5', 'stroke-opacity':crit?'.8':'.5' }));
+  // Role
+  const rb = c.role==='P+C'?'#1e1b4b':'#052e16', rc = c.role==='P+C'?'#a78bfa':'#6ee7b7';
+  g.appendChild(mk('rect', { x:n.l+n.w-28, y:n.t+5, width:24, height:14, rx:7, fill:rb }));
+  g.appendChild(txt(n.l+n.w-16, n.t+15, c.role, { 'text-anchor':'middle', fill:rc, 'font-size':'8', 'font-weight':'700' }));
+  // Name
+  g.appendChild(txt(n.l+12, n.t+18, c.id, { fill:'#e2e8f0', 'font-size':'12', 'font-weight':'600' }));
+  // Rate
+  g.appendChild(txt(n.l+12, n.t+37, c.rate.toLocaleString(), { fill:c.color, 'font-size':'17', 'font-weight':'700' }));
+  g.appendChild(txt(n.l+12+String(c.rate.toLocaleString()).length*10+3, n.t+37, 'msg/s in', { fill:'#52525b', 'font-size':'9' }));
+  // Source topic color dots
+  let dx = n.l + 12;
+  c.sources.forEach(tid => {
+    g.appendChild(mk('circle', { cx:dx+4, cy:n.t+n.h-8, r:4, fill:TC[tid], opacity:'.7' }));
+    g.appendChild(txt(dx+12, n.t+n.h-5, tid, { fill:TC[tid], 'font-size':'7', opacity:'.6' }));
+    dx += tid.length * 4.5 + 22;
+  });
+  // Lag on card
+  const cFlows = flows.filter(fl => fl.lag !== undefined && fl.t === c.id);
+  const totalLag = cFlows.reduce((s,fl) => s + (fl.lag||0), 0);
+  if (totalLag > 0) {
+    const ls = totalLag > 999 ? 'lag '+(totalLag/1000).toFixed(1)+'k' : 'lag '+totalLag;
+    const lc = totalLag > 1000 ? '#fca5a5' : totalLag > 50 ? '#fbbf24' : '#6ee7b7';
+    const lb = totalLag > 1000 ? '#450a0a' : totalLag > 50 ? '#422006' : '#052e16';
+    const llw = ls.length * 5.5 + 10;
+    g.appendChild(mk('rect', { x:n.l+n.w-llw-8, y:n.t+n.h-18, width:llw, height:14, rx:7, fill:lb }));
+    g.appendChild(txt(n.l+n.w-llw/2-8, n.t+n.h-8, ls, { 'text-anchor':'middle', fill:lc, 'font-size':'8', 'font-weight':'700' }));
+  }
+  svg.appendChild(g);
+});
+
+// ─── Legend: topic colors ───
+const lg = mk('g', { transform:`translate(12,${H-82})` });
+lg.appendChild(mk('rect', { x:0, y:0, width:145, height:76, rx:7, fill:'#0d0d20', stroke:'#1e1e3a', 'stroke-width':'1', opacity:'.95' }));
+lg.appendChild(txt(10, 13, 'TOPIC COLORS', { fill:'#334155', 'font-size':'8', 'font-weight':'700', 'letter-spacing':'.8' }));
+let ly = 25;
+Object.entries(TC).forEach(([n,c]) => {
+  lg.appendChild(mk('rect', { x:10, y:ly, width:14, height:3.5, rx:2, fill:c }));
+  lg.appendChild(txt(30, ly+4, n, { fill:'#94a3b8', 'font-size':'9' }));
+  ly += 11;
+});
+svg.appendChild(lg);
+</script>
+</body>
+</html>

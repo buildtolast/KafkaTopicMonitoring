@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>KafkaWorkflow — Topology Mockup</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f172a; color: #e2e8f0; overflow: hidden; height: 100vh; }
+
+  /* Top bar */
+  .topbar { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: #1e293b; border-bottom: 1px solid #334155; height: 52px; z-index: 10; }
+  .topbar .logo { font-weight: 700; font-size: 16px; color: #f59e0b; letter-spacing: -0.3px; }
+  .topbar .logo span { color: #94a3b8; font-weight: 400; }
+  .topbar .cluster-badge { background: #065f46; color: #6ee7b7; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+  .topbar .pill { background: #1e293b; border: 1px solid #475569; padding: 4px 12px; border-radius: 6px; font-size: 12px; color: #94a3b8; cursor: default; }
+  .topbar .pill.active { border-color: #f59e0b; color: #f59e0b; }
+  .topbar .spacer { flex: 1; }
+  .topbar .metric-box { text-align: center; padding: 0 12px; border-left: 1px solid #334155; }
+  .topbar .metric-box .val { font-size: 16px; font-weight: 700; color: #f1f5f9; }
+  .topbar .metric-box .lbl { font-size: 9px; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; }
+  .topbar .live-dot { width: 8px; height: 8px; background: #22c55e; border-radius: 50%; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  /* Layout */
+  .main { display: flex; height: calc(100vh - 52px); }
+  .canvas-area { flex: 1; position: relative; }
+  .detail-panel { width: 340px; background: #1e293b; border-left: 1px solid #334155; overflow-y: auto; padding: 0; display: flex; flex-direction: column; }
+
+  /* SVG canvas */
+  svg { width: 100%; height: 100%; }
+  svg text { font-family: 'Inter', -apple-system, sans-serif; }
+
+  /* Legend */
+  .legend { position: absolute; bottom: 16px; left: 16px; background: rgba(30,41,59,0.92); border: 1px solid #334155; border-radius: 8px; padding: 12px 16px; font-size: 11px; }
+  .legend-title { font-weight: 600; margin-bottom: 8px; color: #94a3b8; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+  .legend-swatch { width: 14px; height: 14px; border-radius: 3px; }
+  .legend-line { width: 24px; height: 2px; }
+
+  /* Detail panel */
+  .panel-header { padding: 16px 20px; border-bottom: 1px solid #334155; display: flex; align-items: center; justify-content: space-between; }
+  .panel-header h3 { font-size: 15px; font-weight: 600; }
+  .panel-header .badge { font-size: 10px; padding: 2px 8px; border-radius: 10px; font-weight: 600; }
+  .panel-section { padding: 14px 20px; border-bottom: 1px solid #1a2332; }
+  .panel-section-title { font-size: 10px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 10px; }
+  .panel-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; font-size: 12px; }
+  .panel-row .label { color: #94a3b8; }
+  .panel-row .value { color: #e2e8f0; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .panel-row .value.green { color: #4ade80; }
+  .panel-row .value.red { color: #f87171; }
+  .panel-row .value.yellow { color: #fbbf24; }
+
+  /* Sparkline area */
+  .sparkline-area { padding: 14px 20px; }
+  .sparkline-title { font-size: 10px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.8px; margin-bottom: 8px; }
+  .sparkline-chart { width: 100%; height: 80px; background: #0f172a; border-radius: 6px; position: relative; overflow: hidden; }
+  .sparkline-chart svg { width: 100%; height: 100%; }
+
+  /* Partition heatmap */
+  .heatmap { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .heatmap-cell { padding: 6px 4px; border-radius: 4px; text-align: center; font-size: 10px; font-weight: 600; }
+
+  /* Throughput label on edges */
+  .edge-label { font-size: 10px; font-weight: 600; }
+
+  /* Node tooltip style */
+  .node-label { font-size: 11px; font-weight: 600; }
+  .node-sublabel { font-size: 9px; fill: #94a3b8; }
+
+  /* Animated flow on edges */
+  .flow-edge { stroke-dasharray: 8 4; animation: flow 1.5s linear infinite; }
+  .flow-edge-fast { stroke-dasharray: 8 4; animation: flow 0.6s linear infinite; }
+  .flow-edge-slow { stroke-dasharray: 8 4; animation: flow 3s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -24; } }
+
+  /* watermark */
+  .watermark { position: absolute; bottom: 16px; right: 16px; font-size: 11px; color: #334155; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">KafkaWorkflow <span>Topology</span></div>
+  <div class="cluster-badge">prod-us-east</div>
+  <div class="pill active">Force Layout</div>
+  <div class="pill">Dagre</div>
+  <div class="spacer"></div>
+  <div class="metric-box"><div class="val">7</div><div class="lbl">Applications</div></div>
+  <div class="metric-box"><div class="val">5</div><div class="lbl">Topics</div></div>
+  <div class="metric-box"><div class="val">4,872</div><div class="lbl">msg/s total</div></div>
+  <div class="metric-box"><div class="val">4,213</div><div class="lbl">lag total</div></div>
+  <div class="live-dot"></div>
+  <span style="font-size:11px;color:#22c55e;font-weight:600;">LIVE</span>
+</div>
+
+<div class="main">
+  <div class="canvas-area">
+    <svg id="graph"></svg>
+    <div class="legend">
+      <div class="legend-title">Legend</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#3b82f6;"></div> Producer App</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#10b981;"></div> Consumer App</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#8b5cf6;"></div> Producer + Consumer</div>
+      <div class="legend-item"><div class="legend-swatch" style="background:#f59e0b; border-radius:50%;"></div> Topic</div>
+      <div class="legend-item"><div class="legend-line" style="background:#3b82f6;"></div> Produce flow</div>
+      <div class="legend-item"><div class="legend-line" style="background:#10b981; border-style: dashed; border-top: 2px dashed #10b981; background: none; height:0;"></div> Consume flow</div>
+    </div>
+    <div class="watermark">KafkaWorkflow v0.1 MVP</div>
+  </div>
+
+  <div class="detail-panel">
+    <div class="panel-header">
+      <div>
+        <h3 style="color:#f59e0b;">orders</h3>
+        <div style="font-size:11px; color:#64748b; margin-top:2px;">Topic &middot; 12 partitions &middot; RF 3</div>
+      </div>
+      <div class="badge" style="background:#422006; color:#fbbf24;">TOPIC</div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-section-title">Throughput</div>
+      <div class="panel-row"><span class="label">Messages In</span><span class="value">1,552 msg/s</span></div>
+      <div class="panel-row"><span class="label">Bytes In</span><span class="value">2.1 MB/s</span></div>
+      <div class="panel-row"><span class="label">Bytes Out</span><span class="value">6.3 MB/s</span></div>
+      <div class="panel-row"><span class="label">Retention</span><span class="value">7 days</span></div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-section-title">Producers</div>
+      <div class="panel-row"><span class="label" style="color:#3b82f6;">Order Service</span><span class="value">1,240 msg/s</span></div>
+      <div class="panel-row"><span class="label" style="color:#3b82f6;">Backfill Job</span><span class="value">312 msg/s</span></div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-section-title">Consumers</div>
+      <div class="panel-row"><span class="label" style="color:#10b981;">Payment Service</span><span class="value green">lag 0</span></div>
+      <div class="panel-row"><span class="label" style="color:#10b981;">Analytics Pipeline</span><span class="value red">lag 4,201</span></div>
+      <div class="panel-row"><span class="label" style="color:#10b981;">Fraud Detection</span><span class="value yellow">lag 12</span></div>
+    </div>
+
+    <div class="sparkline-area">
+      <div class="sparkline-title">Throughput — last 5 min</div>
+      <div class="sparkline-chart">
+        <svg viewBox="0 0 300 80" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.3"/>
+              <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.0"/>
+            </linearGradient>
+          </defs>
+          <path d="M0,60 L10,55 20,50 30,52 40,45 50,48 60,35 70,30 80,32 90,28 100,30 110,25 120,20 130,22 140,18 150,20 160,15 170,18 180,22 190,20 200,15 210,12 220,18 230,20 240,15 250,10 260,12 270,15 280,12 290,8 300,10 L300,80 L0,80 Z" fill="url(#sparkGrad)"/>
+          <path d="M0,60 L10,55 20,50 30,52 40,45 50,48 60,35 70,30 80,32 90,28 100,30 110,25 120,20 130,22 140,18 150,20 160,15 170,18 180,22 190,20 200,15 210,12 220,18 230,20 240,15 250,10 260,12 270,15 280,12 290,8 300,10" fill="none" stroke="#f59e0b" stroke-width="2"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="panel-section-title">Partition Lag Heatmap</div>
+      <div class="heatmap">
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P0<br>0</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P1<br>0</div>
+        <div class="heatmap-cell" style="background:#713f12; color:#fbbf24;">P2<br>84</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P3<br>2</div>
+        <div class="heatmap-cell" style="background:#7f1d1d; color:#fca5a5;">P4<br>3.1k</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P5<br>0</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P6<br>1</div>
+        <div class="heatmap-cell" style="background:#713f12; color:#fbbf24;">P7<br>201</div>
+        <div class="heatmap-cell" style="background:#7f1d1d; color:#fca5a5;">P8<br>890</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P9<br>0</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P10<br>3</div>
+        <div class="heatmap-cell" style="background:#065f46; color:#6ee7b7;">P11<br>0</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const svg = document.getElementById('graph');
+const W = svg.clientWidth;
+const H = svg.clientHeight;
+
+// --- Data ---
+const topics = [
+  { id: 'orders',           x: W*0.42, y: H*0.28, partitions: 12, rate: 1552 },
+  { id: 'payments',         x: W*0.60, y: H*0.55, partitions: 8,  rate: 890 },
+  { id: 'inventory-updates',x: W*0.28, y: H*0.60, partitions: 6,  rate: 420 },
+  { id: 'order-events',     x: W*0.55, y: H*0.82, partitions: 4,  rate: 310 },
+  { id: 'notifications',    x: W*0.72, y: H*0.30, partitions: 3,  rate: 180 },
+];
+
+const apps = [
+  { id: 'Order Service',      x: W*0.13, y: H*0.22, role: 'both',     produce: 1240, consume: 420, color: '#8b5cf6' },
+  { id: 'Backfill Job',       x: W*0.20, y: H*0.42, role: 'producer', produce: 312,  consume: 0,   color: '#3b82f6' },
+  { id: 'Payment Service',    x: W*0.80, y: H*0.52, role: 'both',     produce: 890,  consume: 1240, color: '#8b5cf6' },
+  { id: 'Analytics Pipeline', x: W*0.38, y: H*0.88, role: 'consumer', produce: 0,    consume: 1550, color: '#10b981' },
+  { id: 'Fraud Detection',    x: W*0.72, y: H*0.78, role: 'consumer', produce: 0,    consume: 310,  color: '#10b981' },
+  { id: 'Notification Svc',   x: W*0.88, y: H*0.18, role: 'consumer', produce: 0,    consume: 180,  color: '#10b981' },
+  { id: 'Inventory Service',  x: W*0.08, y: H*0.68, role: 'producer', produce: 420,  consume: 0,    color: '#3b82f6' },
+];
+
+const edges = [
+  // Produce edges (app -> topic)
+  { from: 'Order Service',     to: 'orders',            rate: 1240, type: 'produce' },
+  { from: 'Backfill Job',      to: 'orders',            rate: 312,  type: 'produce' },
+  { from: 'Order Service',     to: 'order-events',      rate: 310,  type: 'produce', extra: true },
+  { from: 'Payment Service',   to: 'payments',          rate: 890,  type: 'produce' },
+  { from: 'Inventory Service', to: 'inventory-updates',  rate: 420,  type: 'produce' },
+  { from: 'Payment Service',   to: 'notifications',     rate: 180,  type: 'produce' },
+  // Consume edges (topic -> app)
+  { from: 'orders',            to: 'Payment Service',    rate: 1240, lag: 0,    type: 'consume' },
+  { from: 'orders',            to: 'Analytics Pipeline', rate: 1550, lag: 4201, type: 'consume' },
+  { from: 'orders',            to: 'Fraud Detection',    rate: 310,  lag: 12,   type: 'consume' },
+  { from: 'inventory-updates', to: 'Order Service',      rate: 420,  lag: 3,    type: 'consume' },
+  { from: 'notifications',     to: 'Notification Svc',   rate: 180,  lag: 0,    type: 'consume' },
+  { from: 'order-events',      to: 'Analytics Pipeline', rate: 310,  lag: 0,    type: 'consume' },
+];
+
+function nodeById(id) {
+  return topics.find(t => t.id === id) || apps.find(a => a.id === id);
+}
+
+// Arrow marker defs
+const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+['#3b82f6','#10b981','#8b5cf6'].forEach((c, i) => {
+  const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+  marker.setAttribute('id', 'arrow-' + i);
+  marker.setAttribute('viewBox', '0 0 10 10');
+  marker.setAttribute('refX', '10');
+  marker.setAttribute('refY', '5');
+  marker.setAttribute('markerWidth', '8');
+  marker.setAttribute('markerHeight', '8');
+  marker.setAttribute('orient', 'auto-start-reverse');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M 0 1 L 10 5 L 0 9 Z');
+  path.setAttribute('fill', c);
+  marker.appendChild(path);
+  defs.appendChild(marker);
+});
+svg.appendChild(defs);
+
+// Draw glow filter
+const filter = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
+filter.setAttribute('id', 'glow');
+filter.innerHTML = '<feGaussianBlur stdDeviation="3" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>';
+defs.appendChild(filter);
+
+// --- Draw edges ---
+edges.forEach(e => {
+  const src = nodeById(e.from);
+  const tgt = nodeById(e.to);
+  if (!src || !tgt) return;
+
+  const isProduce = e.type === 'produce';
+  const color = isProduce ? '#3b82f6' : '#10b981';
+  const markerIdx = isProduce ? 0 : 1;
+  const width = 1.5 + 3 * Math.log(1 + e.rate / 100);
+
+  // Compute midpoint with a slight curve offset
+  const mx = (src.x + tgt.x) / 2;
+  const my = (src.y + tgt.y) / 2;
+  const dx = tgt.x - src.x;
+  const dy = tgt.y - src.y;
+  const len = Math.sqrt(dx*dx + dy*dy);
+  // Perpendicular offset for slight curve
+  const offset = e.extra ? 25 : (e.lag > 1000 ? -15 : 0);
+  const cx = mx + (-dy/len) * offset;
+  const cy = my + (dx/len) * offset;
+
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const d = `M ${src.x} ${src.y} Q ${cx} ${cy} ${tgt.x} ${tgt.y}`;
+  path.setAttribute('d', d);
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', color);
+  path.setAttribute('stroke-width', width);
+  path.setAttribute('stroke-opacity', '0.6');
+  path.setAttribute('marker-end', `url(#arrow-${markerIdx})`);
+  if (!isProduce) {
+    path.setAttribute('stroke-dasharray', '8 4');
+    path.classList.add(e.rate > 800 ? 'flow-edge-fast' : (e.rate < 300 ? 'flow-edge-slow' : 'flow-edge'));
+  } else {
+    path.classList.add(e.rate > 800 ? 'flow-edge-fast' : 'flow-edge');
+  }
+  svg.appendChild(path);
+
+  // Rate label on edge
+  const lx = cx || mx;
+  const ly = (cy || my) - 8;
+  const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  label.setAttribute('x', lx);
+  label.setAttribute('y', ly);
+  label.setAttribute('text-anchor', 'middle');
+  label.setAttribute('class', 'edge-label');
+  label.setAttribute('fill', color);
+  label.setAttribute('filter', 'url(#glow)');
+  label.textContent = e.rate.toLocaleString() + ' msg/s';
+  svg.appendChild(label);
+
+  // Lag badge
+  if (e.lag !== undefined && e.lag > 0) {
+    const bx = lx + 48;
+    const by = ly - 4;
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    const lagColor = e.lag > 1000 ? '#7f1d1d' : (e.lag > 50 ? '#713f12' : '#065f46');
+    const lagText = e.lag > 1000 ? '#fca5a5' : (e.lag > 50 ? '#fbbf24' : '#6ee7b7');
+    rect.setAttribute('x', bx - 22); rect.setAttribute('y', by - 10);
+    rect.setAttribute('width', 56); rect.setAttribute('height', 16);
+    rect.setAttribute('rx', 8); rect.setAttribute('fill', lagColor);
+    svg.appendChild(rect);
+    const lt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    lt.setAttribute('x', bx + 6); lt.setAttribute('y', by + 2);
+    lt.setAttribute('text-anchor', 'middle');
+    lt.setAttribute('fill', lagText);
+    lt.setAttribute('font-size', '9');
+    lt.setAttribute('font-weight', '700');
+    lt.textContent = 'lag ' + (e.lag > 999 ? (e.lag/1000).toFixed(1)+'k' : e.lag);
+    svg.appendChild(lt);
+  }
+});
+
+// --- Draw topic nodes ---
+topics.forEach(t => {
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  // Hexagon-ish pill shape
+  const r = 32;
+  const hex = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  const pts = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 3) * i - Math.PI / 6;
+    pts.push(`${t.x + r * Math.cos(angle)},${t.y + r * Math.sin(angle)}`);
+  }
+  hex.setAttribute('points', pts.join(' '));
+  hex.setAttribute('fill', '#422006');
+  hex.setAttribute('stroke', '#f59e0b');
+  hex.setAttribute('stroke-width', '2');
+  g.appendChild(hex);
+
+  // Topic name
+  const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  text.setAttribute('x', t.x); text.setAttribute('y', t.y - 2);
+  text.setAttribute('text-anchor', 'middle');
+  text.setAttribute('class', 'node-label');
+  text.setAttribute('fill', '#fbbf24');
+  text.setAttribute('font-size', '10');
+  text.textContent = t.id;
+  g.appendChild(text);
+
+  // Partition count
+  const sub = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  sub.setAttribute('x', t.x); sub.setAttribute('y', t.y + 12);
+  sub.setAttribute('text-anchor', 'middle');
+  sub.setAttribute('class', 'node-sublabel');
+  sub.setAttribute('font-size', '9');
+  sub.textContent = t.partitions + 'P';
+  g.appendChild(sub);
+
+  svg.appendChild(g);
+});
+
+// --- Draw app nodes ---
+apps.forEach(a => {
+  const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  const rw = 76, rh = 42;
+  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  rect.setAttribute('x', a.x - rw/2); rect.setAttribute('y', a.y - rh/2);
+  rect.setAttribute('width', rw); rect.setAttribute('height', rh);
+  rect.setAttribute('rx', 8);
+  rect.setAttribute('fill', a.color + '22');
+  rect.setAttribute('stroke', a.color);
+  rect.setAttribute('stroke-width', '2');
+  g.appendChild(rect);
+
+  // App name
+  const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  text.setAttribute('x', a.x); text.setAttribute('y', a.y - 3);
+  text.setAttribute('text-anchor', 'middle');
+  text.setAttribute('class', 'node-label');
+  text.setAttribute('fill', '#f1f5f9');
+  text.setAttribute('font-size', '10');
+  text.textContent = a.id;
+  g.appendChild(text);
+
+  // Rate sublabel
+  const parts = [];
+  if (a.produce > 0) parts.push('out ' + a.produce.toLocaleString());
+  if (a.consume > 0) parts.push('in ' + a.consume.toLocaleString());
+  const sub = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  sub.setAttribute('x', a.x); sub.setAttribute('y', a.y + 12);
+  sub.setAttribute('text-anchor', 'middle');
+  sub.setAttribute('class', 'node-sublabel');
+  sub.setAttribute('font-size', '8');
+  sub.textContent = parts.join(' | ') + ' msg/s';
+  g.appendChild(sub);
+
+  // Role indicator dot top-right
+  const dotColor = a.role === 'producer' ? '#3b82f6' : a.role === 'consumer' ? '#10b981' : '#8b5cf6';
+  const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  dot.setAttribute('cx', a.x + rw/2 - 6); dot.setAttribute('cy', a.y - rh/2 + 6);
+  dot.setAttribute('r', '4'); dot.setAttribute('fill', dotColor);
+  g.appendChild(dot);
+
+  svg.appendChild(g);
+});
+
+// --- Highlight selected topic (orders) ---
+const ot = topics.find(t => t.id === 'orders');
+const highlight = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+highlight.setAttribute('cx', ot.x); highlight.setAttribute('cy', ot.y);
+highlight.setAttribute('r', '40');
+highlight.setAttribute('fill', 'none');
+highlight.setAttribute('stroke', '#f59e0b');
+highlight.setAttribute('stroke-width', '1.5');
+highlight.setAttribute('stroke-opacity', '0.4');
+highlight.setAttribute('stroke-dasharray', '4 3');
+svg.appendChild(highlight);
+</script>
+
+</body>
+</html>

@@ -1,0 +1,271 @@
+/* ── Shared utilities ── */
+
+/* ── Dynamic topic color palette ── */
+var TOPIC_PALETTE = [
+  '#f59e0b', '#a78bfa', '#34d399', '#38bdf8', '#fb923c',
+  '#f472b6', '#22d3ee', '#a3e635', '#e879f9', '#facc15',
+  '#2dd4bf', '#818cf8', '#fb7185', '#4ade80', '#c084fc'
+];
+var TOPIC_BG_PALETTE = [
+  '#2a1a00', '#1a1530', '#05200f', '#0a1828', '#2a1200',
+  '#2a0a1e', '#0a2028', '#1a2200', '#200a28', '#2a2200',
+  '#052820', '#141830', '#2a0a14', '#0a2810', '#1a0a28'
+];
+
+var _topicColorMap = {};
+var _topicColorIndex = 0;
+
+function topicColor(topicId) {
+  if (!_topicColorMap[topicId]) {
+    _topicColorMap[topicId] = {
+      color: TOPIC_PALETTE[_topicColorIndex % TOPIC_PALETTE.length],
+      bg: TOPIC_BG_PALETTE[_topicColorIndex % TOPIC_BG_PALETTE.length]
+    };
+    _topicColorIndex++;
+  }
+  return _topicColorMap[topicId].color;
+}
+
+function topicBg(topicId) {
+  topicColor(topicId); // ensure mapped
+  return _topicColorMap[topicId].bg;
+}
+
+function resetTopicColors() {
+  _topicColorMap = {};
+  _topicColorIndex = 0;
+}
+
+function assignTopicColors(topics) {
+  resetTopicColors();
+  for (var i = 0; i < topics.length; i++) {
+    topicColor(topics[i].id || topics[i]);
+  }
+}
+
+/* ── Rate formatting ── */
+function formatRate(n) {
+  if (n == null) return '0/s';
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M/s';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k/s';
+  return Math.round(n) + '/s';
+}
+
+function formatRateShort(n) {
+  if (n == null) return '0';
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+  return String(Math.round(n));
+}
+
+function formatBytes(n) {
+  if (n == null) return '0 B/s';
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB/s';
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB/s';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB/s';
+  return Math.round(n) + ' B/s';
+}
+
+function formatNumber(n) {
+  if (n == null) return '0';
+  return n.toLocaleString();
+}
+
+/* ── Lag colors ── */
+function lagColor(lag) {
+  if (lag == null || lag === 0) return '#4ade80';
+  if (lag > 1000) return '#fca5a5';
+  if (lag > 50) return '#fbbf24';
+  return '#4ade80';
+}
+
+function lagBg(lag) {
+  if (lag == null || lag === 0) return '#052e16';
+  if (lag > 1000) return '#450a0a';
+  if (lag > 50) return '#422006';
+  return '#052e16';
+}
+
+function lagClass(lag) {
+  if (lag == null || lag === 0) return 'ok';
+  if (lag > 1000) return 'crit';
+  if (lag > 50) return 'warn';
+  return 'ok';
+}
+
+function lagText(lag) {
+  if (lag == null) return 'lag 0';
+  if (lag > 999) return 'lag ' + (lag / 1000).toFixed(1) + 'k';
+  return 'lag ' + lag;
+}
+
+/* ── Role colors ── */
+function roleColor(node) {
+  var meta = node.metadata || {};
+  var produces = false, consumes = false;
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].source === node.id && edges[i].direction === 'produce') produces = true;
+    if (edges[i].target === node.id && edges[i].direction === 'consume') consumes = true;
+  }
+  if (produces && consumes) return '#8b5cf6';
+  if (produces) return '#3b82f6';
+  return '#10b981';
+}
+
+function roleLabel(node) {
+  var produces = false, consumes = false;
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].source === node.id && edges[i].direction === 'produce') produces = true;
+    if (edges[i].target === node.id && edges[i].direction === 'consume') consumes = true;
+  }
+  if (produces && consumes) return 'P+C';
+  if (produces) return 'P';
+  return 'C';
+}
+
+function roleCssClass(node) {
+  var label = roleLabel(node);
+  if (label === 'P+C') return 'role-both';
+  if (label === 'P') return 'role-producer';
+  return 'role-consumer';
+}
+
+function roleFullLabel(node) {
+  var label = roleLabel(node);
+  if (label === 'P+C') return 'Producer + Consumer';
+  if (label === 'P') return 'Producer';
+  return 'Consumer';
+}
+
+/* ── DOM helpers ── */
+function el(tag, attrs, children) {
+  var e = document.createElement(tag);
+  if (attrs) {
+    for (var k in attrs) {
+      if (k === 'className') e.className = attrs[k];
+      else if (k === 'textContent') e.textContent = attrs[k];
+      else if (k === 'innerHTML') e.innerHTML = attrs[k];
+      else if (k.indexOf('on') === 0) e.addEventListener(k.slice(2).toLowerCase(), attrs[k]);
+      else if (k === 'style' && typeof attrs[k] === 'object') {
+        for (var s in attrs[k]) e.style[s] = attrs[k][s];
+      }
+      else e.setAttribute(k, attrs[k]);
+    }
+  }
+  if (children) {
+    if (typeof children === 'string') e.textContent = children;
+    else if (Array.isArray(children)) {
+      for (var i = 0; i < children.length; i++) {
+        if (children[i]) e.appendChild(typeof children[i] === 'string' ? document.createTextNode(children[i]) : children[i]);
+      }
+    } else {
+      e.appendChild(typeof children === 'string' ? document.createTextNode(children) : children);
+    }
+  }
+  return e;
+}
+
+function svgEl(tag, attrs) {
+  var e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (attrs) {
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+  }
+  return e;
+}
+
+function svgText(x, y, str, attrs) {
+  var t = svgEl('text', Object.assign({ x: x, y: y }, attrs || {}));
+  t.textContent = str;
+  return t;
+}
+
+/* ── Compute node metrics from edges ── */
+function computeProduceRate(node) {
+  var total = 0;
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].source === node.id && edges[i].direction === 'produce') {
+      total += (edges[i].metrics && edges[i].metrics.messages_per_sec) || 0;
+    }
+  }
+  return total;
+}
+
+function computeConsumeRate(node) {
+  var total = 0;
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].target === node.id && edges[i].direction === 'consume') {
+      total += (edges[i].metrics && edges[i].metrics.messages_per_sec) || 0;
+    }
+  }
+  return total;
+}
+
+function computeTotalLag(node) {
+  var total = 0;
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].target === node.id && edges[i].direction === 'consume' && edges[i].metrics && edges[i].metrics.lag != null) {
+      total += edges[i].metrics.lag;
+    }
+  }
+  return total;
+}
+
+function computeTopicInRate(topicNode) {
+  var total = 0;
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].target === topicNode.id && edges[i].direction === 'produce') {
+      total += (edges[i].metrics && edges[i].metrics.messages_per_sec) || 0;
+    }
+  }
+  return total;
+}
+
+function getProducersForTopic(topicId) {
+  var result = [];
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].target === topicId && edges[i].direction === 'produce') {
+      result.push(edges[i]);
+    }
+  }
+  return result;
+}
+
+function getConsumersForTopic(topicId) {
+  var result = [];
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].source === topicId && edges[i].direction === 'consume') {
+      result.push(edges[i]);
+    }
+  }
+  return result;
+}
+
+function getProducedTopics(appId) {
+  var result = [];
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].source === appId && edges[i].direction === 'produce') {
+      result.push(edges[i]);
+    }
+  }
+  return result;
+}
+
+function getConsumedTopics(appId) {
+  var result = [];
+  var edges = State.topology.edges;
+  for (var i = 0; i < edges.length; i++) {
+    if (edges[i].target === appId && edges[i].direction === 'consume') {
+      result.push(edges[i]);
+    }
+  }
+  return result;
+}

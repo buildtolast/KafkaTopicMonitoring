@@ -1,0 +1,67 @@
+[package]
+name = "kafka-workflow"
+version = "0.1.0"
+edition = "2021"
+description = "Real-time Kafka topology & throughput visualization dashboard"
+license = "MIT"
+build = "build.rs"
+
+[lib]
+name = "kafka_workflow"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kfw"
+path = "src/main.rs"
+
+[dependencies]
+# Web framework
+actix-web = "4"
+actix-ws = "0.3"
+actix-rt = "2"
+actix-cors = "0.7"
+
+# Kafka client
+rdkafka = { version = "0.36", features = ["cmake-build", "ssl"] }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+# HTTP client (for Jolokia JMX queries)
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+
+# CLI args
+clap = { version = "4", features = ["derive", "env"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Database
+rusqlite = { version = "0.31", features = ["bundled"] }
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Regex for identity matching
+regex = "1"
+glob-match = "0.2"
+
+# Misc
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+
+[dev-dependencies]
+actix-test = "0.1"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

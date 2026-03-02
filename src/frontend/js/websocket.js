@@ -1,0 +1,125 @@
+/* ── WebSocket client with auto-reconnect ── */
+var WS = (function() {
+  var ws = null;
+  var reconnectDelay = 1000;
+  var maxDelay = 30000;
+  var reconnectTimer = null;
+
+  function connect() {
+    var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var url = protocol + '//' + location.host + '/ws';
+
+    try {
+      ws = new WebSocket(url);
+    } catch(e) {
+      console.error('WebSocket creation failed:', e);
+      scheduleReconnect();
+      return;
+    }
+
+    ws.onopen = function() {
+      console.log('WebSocket connected');
+      reconnectDelay = 1000;
+      State.setConnected(true);
+    };
+
+    ws.onmessage = function(evt) {
+      try {
+        var msg = JSON.parse(evt.data);
+        handleMessage(msg);
+      } catch(e) {
+        console.error('WebSocket message parse error:', e);
+      }
+    };
+
+    ws.onclose = function(evt) {
+      console.log('WebSocket closed:', evt.code, evt.reason);
+      State.setConnected(false);
+      scheduleReconnect();
+    };
+
+    ws.onerror = function(err) {
+      console.error('WebSocket error:', err);
+    };
+  }
+
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case 'topology_snapshot':
+        if (msg.graph) {
+          State.setTopology(msg.graph);
+        }
+        break;
+
+      case 'metrics_update':
+        // Apply incremental metrics updates to existing topology
+        applyMetricsUpdate(msg);
+        break;
+
+      default:
+        console.log('Unknown WS message type:', msg.type);
+    }
+  }
+
+  function applyMetricsUpdate(msg) {
+    var topo = State.topology;
+    var changed = false;
+
+    // Update node metrics
+    if (msg.node_metrics) {
+      for (var nodeId in msg.node_metrics) {
+        for (var i = 0; i < topo.nodes.length; i++) {
+          if (topo.nodes[i].id === nodeId) {
+            var updates = msg.node_metrics[nodeId];
+            if (!topo.nodes[i].metadata) topo.nodes[i].metadata = {};
+            for (var k in updates) {
+              topo.nodes[i].metadata[k] = updates[k];
+            }
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // Update edge metrics
+    if (msg.edge_metrics) {
+      for (var edgeKey in msg.edge_metrics) {
+        // edgeKey format: "source->target"
+        var parts = edgeKey.split('->');
+        if (parts.length === 2) {
+          for (var j = 0; j < topo.edges.length; j++) {
+            if (topo.edges[j].source === parts[0] && topo.edges[j].target === parts[1]) {
+              var mUpdates = msg.edge_metrics[edgeKey];
+              if (!topo.edges[j].metrics) topo.edges[j].metrics = {};
+              for (var mk in mUpdates) {
+                topo.edges[j].metrics[mk] = mUpdates[mk];
+              }
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      State.lastUpdated = new Date();
+      State.emit('topologyChanged', topo);
+    }
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimer) return;
+    console.log('Reconnecting in ' + reconnectDelay + 'ms...');
+    reconnectTimer = setTimeout(function() {
+      reconnectTimer = null;
+      reconnectDelay = Math.min(reconnectDelay * 2, maxDelay);
+      connect();
+    }, reconnectDelay);
+  }
+
+  return {
+    connect: connect
+  };
+})();

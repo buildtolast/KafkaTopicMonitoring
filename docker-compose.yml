@@ -1,0 +1,80 @@
+# KafkaWorkflow — Development simulation environment
+#
+# Usage:
+#   docker compose up -d          # Start Kafka + simulator
+#   cargo run                     # Run KFW dashboard (connects to localhost:9092)
+#   open http://localhost:8080    # View dashboard
+#   docker compose down -v        # Tear down
+#
+# The simulator creates 5 topics and runs producers/consumers
+# with varying rates and intentional lag for testing the dashboard.
+
+services:
+  # ─── Kafka Broker (KRaft mode, no ZooKeeper) ───────────────────────────────
+  kafka:
+    build:
+      context: ./docker
+      dockerfile: kafka.Dockerfile
+    hostname: kafka
+    container_name: kfw-kafka
+    ports:
+      - "9092:9092"       # Client connections from host
+      - "8778:8778"       # Jolokia JMX REST API
+    environment:
+      # KRaft mode
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+
+      # Listeners
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093,HOST://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # Topic defaults
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+
+      # Performance
+      KAFKA_LOG_RETENTION_HOURS: 1
+      KAFKA_LOG_SEGMENT_BYTES: 104857600
+
+      # JMX (for Jolokia)
+      KAFKA_JMX_PORT: 9101
+      KAFKA_JMX_HOSTNAME: localhost
+
+      # Jolokia JVM agent — exposes JMX via REST at :8778
+      KAFKA_OPTS: >-
+        -javaagent:/opt/jolokia/jolokia-jvm.jar=port=8778,host=0.0.0.0,agentContext=/jolokia
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+
+  # ─── Traffic Simulator ─────────────────────────────────────────────────────
+  simulator:
+    build:
+      context: ./docker/simulator
+    container_name: kfw-simulator
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      STARTUP_DELAY: "5"
+      RATE_JITTER: "0.15"
+    restart: unless-stopped
+
+volumes:
+  kafka-data:

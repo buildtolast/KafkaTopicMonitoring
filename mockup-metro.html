@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>KafkaWorkflow — Metro Map View</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif; background:#0c111b; color:#e2e8f0; overflow:hidden; height:100vh; }
+
+.topbar { display:flex; align-items:center; gap:14px; padding:10px 24px; background:#111827; border-bottom:1px solid #1f2937; height:52px; }
+.logo { font-weight:700; font-size:17px; color:#f1f5f9; }
+.logo span { color:#6b7280; font-weight:400; }
+.cluster { background:#1e1b4b; color:#a78bfa; padding:3px 10px; border-radius:12px; font-size:11px; font-weight:600; border:1px solid #312e81; }
+.tab { padding:5px 12px; font-size:11px; font-weight:500; color:#6b7280; border:1px solid #374151; border-radius:6px; cursor:pointer; }
+.tab.active { background:#1f2937; color:#f9fafb; border-color:#4b5563; }
+.spacer { flex:1; }
+.stat { text-align:center; padding:0 12px; border-left:1px solid #1f2937; }
+.stat .v { font-size:15px; font-weight:700; color:#f9fafb; }
+.stat .l { font-size:8px; color:#6b7280; text-transform:uppercase; letter-spacing:.5px; }
+.live { display:flex; align-items:center; gap:5px; font-size:11px; color:#22c55e; font-weight:600; }
+.ldot { width:7px; height:7px; background:#22c55e; border-radius:50%; box-shadow:0 0 6px #22c55e; animation:p 2s infinite; }
+@keyframes p{0%,100%{opacity:1}50%{opacity:.3}}
+
+.main { display:flex; height:calc(100vh - 52px); }
+.canvas { flex:1; position:relative; overflow:hidden; }
+.canvas svg { width:100%; height:100%; }
+
+/* Neon glow filters */
+.glow-blue { filter:drop-shadow(0 0 4px rgba(59,130,246,.5)); }
+.glow-green { filter:drop-shadow(0 0 4px rgba(16,185,129,.5)); }
+.glow-purple { filter:drop-shadow(0 0 4px rgba(139,92,246,.5)); }
+.glow-amber { filter:drop-shadow(0 0 4px rgba(245,158,11,.5)); }
+.glow-red { filter:drop-shadow(0 0 6px rgba(239,68,68,.5)); }
+
+/* Animated dashes */
+.metro-line { fill:none; stroke-linecap:round; stroke-linejoin:round; }
+.metro-anim { stroke-dasharray:12 6; animation:metro 2s linear infinite; }
+.metro-anim-fast { stroke-dasharray:12 6; animation:metro .8s linear infinite; }
+@keyframes metro { to { stroke-dashoffset:-36; } }
+
+/* Station labels */
+.station-label { font-size:11px; font-weight:600; }
+.station-sub { font-size:9px; fill:#6b7280; }
+.rate-label { font-size:10px; font-weight:700; }
+
+/* Right panel */
+.side { width:280px; background:#111827; border-left:1px solid #1f2937; padding:16px; overflow-y:auto; font-size:12px; }
+.side h3 { font-size:14px; font-weight:700; margin-bottom:2px; }
+.side .sub { font-size:10px; color:#6b7280; margin-bottom:14px; }
+.slabel { font-size:9px; font-weight:700; color:#4b5563; text-transform:uppercase; letter-spacing:.7px; margin:12px 0 6px; }
+.srow { display:flex; justify-content:space-between; padding:3px 0; }
+.srow .k { color:#9ca3af; }
+.srow .v { font-weight:600; font-variant-numeric:tabular-nums; }
+.route-legend { margin-top:16px; }
+.route-item { display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:11px; }
+.route-swatch { width:28px; height:4px; border-radius:2px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">KafkaWorkflow <span>Metro</span></div>
+  <div class="cluster">prod-us-east</div>
+  <div class="tab active">Metro Map</div>
+  <div class="tab">Topology</div>
+  <div class="tab">Sankey</div>
+  <div class="spacer"></div>
+  <div class="stat"><div class="v">7</div><div class="l">Apps</div></div>
+  <div class="stat"><div class="v">5</div><div class="l">Topics</div></div>
+  <div class="stat"><div class="v">4,872</div><div class="l">msg/s</div></div>
+  <div class="live"><div class="ldot"></div>LIVE</div>
+</div>
+
+<div class="main">
+  <div class="canvas">
+    <svg id="metro" viewBox="0 0 1100 720">
+      <defs>
+        <filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <!-- Route colors -->
+      </defs>
+
+      <!-- === ROUTE: Order Line (Purple) === -->
+      <!-- Order Service -> orders topic -> Payment Service -->
+      <path class="metro-line metro-anim-fast" d="M 80,200 L 300,200 L 500,200 L 700,200 L 700,120 L 900,120" stroke="#8b5cf6" stroke-width="5" stroke-opacity=".5" filter="url(#glow)"/>
+      <!-- orders topic -> Analytics Pipeline -->
+      <path class="metro-line metro-anim-fast" d="M 500,200 L 500,400 L 700,520" stroke="#ef4444" stroke-width="7" stroke-opacity=".4" filter="url(#glow)"/>
+      <!-- orders topic -> Fraud Detection -->
+      <path class="metro-line metro-anim" d="M 500,200 L 600,200 L 750,340" stroke="#8b5cf6" stroke-width="3" stroke-opacity=".4" filter="url(#glow)"/>
+      <!-- Backfill -> orders -->
+      <path class="metro-line metro-anim" d="M 180,340 L 350,340 L 500,200" stroke="#3b82f6" stroke-width="3" stroke-opacity=".4" filter="url(#glow)"/>
+
+      <!-- === ROUTE: Payment Line (Blue) === -->
+      <!-- Payment Service -> payments topic -> (consumed by Analytics) -->
+      <path class="metro-line metro-anim-fast" d="M 900,120 L 900,280 L 750,280 L 750,420 L 700,520" stroke="#3b82f6" stroke-width="4" stroke-opacity=".4" filter="url(#glow)"/>
+
+      <!-- === ROUTE: Inventory Line (Green) === -->
+      <!-- Inventory Service -> inventory-updates -> Order Service -->
+      <path class="metro-line metro-anim" d="M 80,520 L 300,520 L 500,520 L 500,400 L 300,400 L 80,200" stroke="#10b981" stroke-width="4" stroke-opacity=".4" filter="url(#glow)"/>
+
+      <!-- === ROUTE: Notification Line (Amber) === -->
+      <!-- Payment Service -> notifications -> Notification Svc -->
+      <path class="metro-line metro-anim" d="M 900,120 L 1000,120 L 1000,340 L 900,420" stroke="#f59e0b" stroke-width="3" stroke-opacity=".4" filter="url(#glow)"/>
+
+      <!-- === ROUTE: Events Line (Teal) === -->
+      <path class="metro-line metro-anim" d="M 80,200 L 200,200 L 300,320 L 400,400 L 500,520 L 700,520" stroke="#06b6d4" stroke-width="3" stroke-opacity=".4" filter="url(#glow)"/>
+
+      <!-- ========== STATION: Order Service (App) ========== -->
+      <circle cx="80" cy="200" r="14" fill="#1e1b4b" stroke="#8b5cf6" stroke-width="3" class="glow-purple"/>
+      <circle cx="80" cy="200" r="5" fill="#8b5cf6"/>
+      <text x="80" y="175" text-anchor="middle" class="station-label" fill="#c4b5fd">Order Service</text>
+      <text x="80" y="228" text-anchor="middle" class="station-sub">out 1,550 | in 420 msg/s</text>
+
+      <!-- ========== STATION: Backfill Job ========== -->
+      <circle cx="180" cy="340" r="10" fill="#0c1526" stroke="#3b82f6" stroke-width="2.5" class="glow-blue"/>
+      <circle cx="180" cy="340" r="4" fill="#3b82f6"/>
+      <text x="180" y="322" text-anchor="middle" class="station-label" fill="#93c5fd">Backfill Job</text>
+      <text x="180" y="362" text-anchor="middle" class="station-sub">out 312 msg/s</text>
+
+      <!-- ========== STATION: orders (Topic) ========== -->
+      <rect x="470" y="175" width="60" height="50" rx="8" fill="#422006" stroke="#f59e0b" stroke-width="2.5" class="glow-amber"/>
+      <text x="500" y="198" text-anchor="middle" class="station-label" fill="#fbbf24">orders</text>
+      <text x="500" y="214" text-anchor="middle" class="station-sub" fill="#d97706">12P &middot; 1,552/s</text>
+
+      <!-- ========== STATION: Payment Service ========== -->
+      <circle cx="900" cy="120" r="14" fill="#1e1b4b" stroke="#8b5cf6" stroke-width="3" class="glow-purple"/>
+      <circle cx="900" cy="120" r="5" fill="#8b5cf6"/>
+      <text x="900" y="100" text-anchor="middle" class="station-label" fill="#c4b5fd">Payment Service</text>
+      <text x="900" y="150" text-anchor="middle" class="station-sub">out 1,070 | in 1,240 msg/s</text>
+
+      <!-- ========== STATION: payments (Topic) ========== -->
+      <rect x="720" y="256" width="60" height="48" rx="8" fill="#422006" stroke="#f59e0b" stroke-width="2.5" class="glow-amber"/>
+      <text x="750" y="278" text-anchor="middle" class="station-label" fill="#fbbf24">payments</text>
+      <text x="750" y="293" text-anchor="middle" class="station-sub" fill="#d97706">8P &middot; 890/s</text>
+
+      <!-- ========== STATION: inventory-updates (Topic) ========== -->
+      <rect x="470" y="496" width="60" height="48" rx="8" fill="#422006" stroke="#f59e0b" stroke-width="2.5" class="glow-amber"/>
+      <text x="500" y="518" text-anchor="middle" class="station-label" fill="#fbbf24" font-size="9">inventory-upd</text>
+      <text x="500" y="534" text-anchor="middle" class="station-sub" fill="#d97706">6P &middot; 420/s</text>
+
+      <!-- ========== STATION: order-events (Topic) ========== -->
+      <rect x="370" y="376" width="60" height="48" rx="8" fill="#422006" stroke="#f59e0b" stroke-width="2.5" class="glow-amber"/>
+      <text x="400" y="398" text-anchor="middle" class="station-label" fill="#fbbf24" font-size="9">order-events</text>
+      <text x="400" y="413" text-anchor="middle" class="station-sub" fill="#d97706">4P &middot; 310/s</text>
+
+      <!-- ========== STATION: notifications (Topic) ========== -->
+      <rect x="970" y="316" width="60" height="48" rx="8" fill="#422006" stroke="#f59e0b" stroke-width="2.5" class="glow-amber"/>
+      <text x="1000" y="338" text-anchor="middle" class="station-label" fill="#fbbf24" font-size="9">notifications</text>
+      <text x="1000" y="353" text-anchor="middle" class="station-sub" fill="#d97706">3P &middot; 180/s</text>
+
+      <!-- ========== STATION: Analytics Pipeline ========== -->
+      <circle cx="700" cy="520" r="14" fill="#052e16" stroke="#10b981" stroke-width="3" class="glow-green"/>
+      <circle cx="700" cy="520" r="5" fill="#10b981"/>
+      <text x="700" y="502" text-anchor="middle" class="station-label" fill="#6ee7b7">Analytics Pipeline</text>
+      <text x="700" y="548" text-anchor="middle" class="station-sub">in 1,860 msg/s</text>
+      <!-- Lag badge -->
+      <rect x="745" y="509" width="58" height="18" rx="9" fill="#450a0a" class="glow-red"/>
+      <text x="774" y="522" text-anchor="middle" fill="#fca5a5" font-size="9" font-weight="700">lag 4.2k</text>
+
+      <!-- ========== STATION: Fraud Detection ========== -->
+      <circle cx="750" cy="340" r="10" fill="#052e16" stroke="#10b981" stroke-width="2.5" class="glow-green"/>
+      <circle cx="750" cy="340" r="4" fill="#10b981"/>
+      <text x="770" y="332" class="station-label" fill="#6ee7b7" font-size="10">Fraud Detection</text>
+      <text x="770" y="358" class="station-sub" font-size="8">in 310 msg/s</text>
+      <rect x="840" y="324" width="50" height="16" rx="8" fill="#422006"/>
+      <text x="865" y="336" text-anchor="middle" fill="#fbbf24" font-size="8" font-weight="700">lag 12</text>
+
+      <!-- ========== STATION: Inventory Service ========== -->
+      <circle cx="80" cy="520" r="10" fill="#0c1526" stroke="#3b82f6" stroke-width="2.5" class="glow-blue"/>
+      <circle cx="80" cy="520" r="4" fill="#3b82f6"/>
+      <text x="80" y="502" text-anchor="middle" class="station-label" fill="#93c5fd">Inventory Service</text>
+      <text x="80" y="542" text-anchor="middle" class="station-sub">out 420 msg/s</text>
+
+      <!-- ========== STATION: Notification Svc ========== -->
+      <circle cx="900" cy="420" r="10" fill="#052e16" stroke="#10b981" stroke-width="2.5" class="glow-green"/>
+      <circle cx="900" cy="420" r="4" fill="#10b981"/>
+      <text x="900" y="404" text-anchor="middle" class="station-label" fill="#6ee7b7" font-size="10">Notification Svc</text>
+      <text x="900" y="442" text-anchor="middle" class="station-sub">in 180 msg/s</text>
+
+      <!-- Rate labels on routes -->
+      <rect x="250" y="184" width="64" height="16" rx="4" fill="#1e1b4b" opacity=".9"/>
+      <text x="282" y="196" text-anchor="middle" class="rate-label" fill="#a78bfa">1,240/s</text>
+
+      <rect x="790" y="104" width="56" height="16" rx="4" fill="#1e1b4b" opacity=".9"/>
+      <text x="818" y="116" text-anchor="middle" class="rate-label" fill="#a78bfa">1,240/s</text>
+
+      <rect x="480" y="290" width="50" height="16" rx="4" fill="#450a0a" opacity=".9"/>
+      <text x="505" y="302" text-anchor="middle" class="rate-label" fill="#fca5a5">1,550/s</text>
+
+      <rect x="260" y="318" width="50" height="16" rx="4" fill="#0c1526" opacity=".9"/>
+      <text x="285" y="330" text-anchor="middle" class="rate-label" fill="#93c5fd">312/s</text>
+
+      <rect x="140" y="356" width="50" height="16" rx="4" fill="#052e16" opacity=".9"/>
+      <text x="165" y="368" text-anchor="middle" class="rate-label" fill="#6ee7b7">420/s</text>
+
+    </svg>
+  </div>
+
+  <div class="side">
+    <h3 style="color:#f59e0b">Route Map Legend</h3>
+    <div class="sub">Each colored route represents a data flow path through the Kafka cluster</div>
+
+    <div class="slabel">Routes</div>
+    <div class="route-legend">
+      <div class="route-item"><div class="route-swatch" style="background:#8b5cf6"></div> <span>Order Line <span style="color:#6b7280">(1,240 msg/s)</span></span></div>
+      <div class="route-item"><div class="route-swatch" style="background:#ef4444"></div> <span style="color:#fca5a5">Analytics Bottleneck <span style="color:#6b7280">(1,550 msg/s)</span></span></div>
+      <div class="route-item"><div class="route-swatch" style="background:#3b82f6"></div> <span>Payment Line <span style="color:#6b7280">(890 msg/s)</span></span></div>
+      <div class="route-item"><div class="route-swatch" style="background:#10b981"></div> <span>Inventory Loop <span style="color:#6b7280">(420 msg/s)</span></span></div>
+      <div class="route-item"><div class="route-swatch" style="background:#f59e0b"></div> <span>Notification Line <span style="color:#6b7280">(180 msg/s)</span></span></div>
+      <div class="route-item"><div class="route-swatch" style="background:#06b6d4"></div> <span>Events Line <span style="color:#6b7280">(310 msg/s)</span></span></div>
+    </div>
+
+    <div class="slabel">Stations</div>
+    <div class="route-legend">
+      <div class="route-item"><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="none" stroke="#8b5cf6" stroke-width="2"/></svg> Producer + Consumer</div>
+      <div class="route-item"><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="none" stroke="#3b82f6" stroke-width="2"/></svg> Producer only</div>
+      <div class="route-item"><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="none" stroke="#10b981" stroke-width="2"/></svg> Consumer only</div>
+      <div class="route-item"><svg width="14" height="14"><rect x="1" y="1" width="12" height="12" rx="3" fill="none" stroke="#f59e0b" stroke-width="2"/></svg> Topic</div>
+    </div>
+
+    <div class="slabel" style="margin-top:20px;">Bottlenecks</div>
+    <div style="background:#1c1017;border:1px solid #7f1d1d;border-radius:8px;padding:10px 12px;margin-top:4px;">
+      <div style="font-size:11px;font-weight:600;color:#fca5a5;margin-bottom:4px;">Analytics Pipeline</div>
+      <div style="font-size:10px;color:#9ca3af;">Consumer lag of <span style="color:#fca5a5;font-weight:700;">4,201</span> on <span style="color:#fbbf24;">orders</span> topic</div>
+      <div style="font-size:10px;color:#9ca3af;margin-top:2px;">Consuming at 1,550 msg/s vs 1,552 msg/s produced</div>
+      <div style="font-size:9px;color:#6b7280;margin-top:6px;">Lag growing at ~2 msg/s &middot; Est. recovery: needs scaling</div>
+    </div>
+
+    <div class="slabel" style="margin-top:16px;">Cluster Health</div>
+    <div class="srow"><span class="k">Broker count</span><span class="v">3</span></div>
+    <div class="srow"><span class="k">Under-replicated</span><span class="v" style="color:#4ade80">0</span></div>
+    <div class="srow"><span class="k">ISR shrink rate</span><span class="v" style="color:#4ade80">0/hr</span></div>
+    <div class="srow"><span class="k">Active controllers</span><span class="v">1</span></div>
+  </div>
+</div>
+</body>
+</html>

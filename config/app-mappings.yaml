@@ -1,0 +1,93 @@
+# KafkaWorkflow — Application Identity Mappings
+#
+# Maps Kafka client.id and group.id patterns to human-readable application names.
+# Patterns use glob syntax: * matches any characters, ? matches a single character.
+#
+# Resolution priority:
+#   1. Match against these patterns (first match wins)
+#   2. Strip common suffixes from group.id (-consumer-group, -consumer, -cg, etc.)
+#   3. Fall back to raw client.id
+
+mappings:
+  # ── Order Service ──
+  # Produces: orders, order-events
+  - patterns:
+      client_id: "order-svc-*"
+    application:
+      name: "Order Service"
+      team: "commerce"
+      color: "#3B82F6"
+
+  - patterns:
+      group_id: "order-processor-*"
+    application:
+      name: "Order Service"
+      team: "commerce"
+      color: "#3B82F6"
+
+  # ── Payment Service ──
+  # Produces: payments
+  # Consumes: orders
+  - patterns:
+      client_id: "payment-svc-*"
+    application:
+      name: "Payment Service"
+      team: "fintech"
+      color: "#8B5CF6"
+
+  - patterns:
+      group_id: "payment-processor-*"
+    application:
+      name: "Payment Service"
+      team: "fintech"
+      color: "#8B5CF6"
+
+  # ── Inventory Service ──
+  # Produces: inventory-updates
+  # Consumes: orders, order-events
+  - patterns:
+      client_id: "inventory-svc-*"
+    application:
+      name: "Inventory Service"
+      team: "warehouse"
+      color: "#10B981"
+
+  - patterns:
+      group_id: "inventory-manager-*"
+    application:
+      name: "Inventory Service"
+      team: "warehouse"
+      color: "#10B981"
+
+  # ── Notification Service ──
+  # Produces: notifications
+  # Consumes: order-events, notifications
+  - patterns:
+      client_id: "notification-svc-*"
+    application:
+      name: "Notification Service"
+      team: "platform"
+      color: "#F59E0B"
+
+  - patterns:
+      group_id: "notification-sender-*"
+    application:
+      name: "Notification Service"
+      team: "platform"
+      color: "#F59E0B"
+
+  # ── Analytics Engine ──
+  # Consumes: orders, payments, inventory-updates (slow — builds lag)
+  - patterns:
+      group_id: "analytics-engine-*"
+    application:
+      name: "Analytics Engine"
+      team: "data"
+      color: "#EC4899"
+
+  - patterns:
+      client_id: "analytics-*"
+    application:
+      name: "Analytics Engine"
+      team: "data"
+      color: "#EC4899"

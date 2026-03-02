@@ -1,0 +1,58 @@
+/* ── Full-viewport layout ── */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+#topbar {
+  height: var(--topbar-h);
+  flex-shrink: 0;
+}
+
+#main {
+  display: flex;
+  flex: 1;
+  height: calc(100vh - var(--topbar-h));
+  overflow: hidden;
+}
+
+#canvas {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Sankey SVG fills canvas */
+#canvas svg.sankey-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Dashboard scrollable area fills canvas */
+.dashboard-view {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--sp-xxl);
+}
+
+.sankey-view {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+#panel {
+  width: var(--panel-w);
+  flex-shrink: 0;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  font-size: 11px;
+}
+
+/* Hidden state for views */
+.view-hidden { display: none !important; }

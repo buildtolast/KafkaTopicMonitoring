@@ -1,0 +1,213 @@
+/* ── Shared card styles for both views ── */
+
+/* App card (used in dashboard grid) */
+.app-card {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  transition: all 0.15s;
+  cursor: pointer;
+}
+.app-card:hover { border-color: var(--border-hover); }
+.app-card.lag-critical { border-color: #7f1d1d; }
+
+.app-card .ac-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.app-card .ac-name {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-card .ac-name .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* Role badges */
+.ac-role, .role-badge {
+  font-size: 9px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+.role-producer { background: var(--role-producer-bg); color: var(--role-producer-text); }
+.role-consumer { background: var(--role-consumer-bg); color: var(--role-consumer-text); }
+.role-both     { background: var(--role-both-bg);     color: var(--role-both-text); }
+
+/* Metrics grid */
+.ac-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ac-metric {
+  background: var(--bg-input);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+.ac-metric .am-label {
+  font-size: 9px;
+  color: #52525b;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+}
+.ac-metric .am-value {
+  font-size: 20px;
+  font-weight: 700;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.ac-metric .am-unit {
+  font-size: 10px;
+  color: #52525b;
+}
+.ac-metric.span-2 { grid-column: span 2; }
+
+/* Topic tags */
+.ac-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 10px;
+}
+.ac-topic-tag {
+  font-size: 9px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+.ac-topic-tag.producing { background: #0c1a2e; color: #93c5fd; border: 1px solid #1e3a5f; }
+.ac-topic-tag.consuming { background: #052e16; color: #6ee7b7; border: 1px solid #064e3b; }
+
+/* Lag indicator */
+.ac-lag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 10px;
+}
+.lag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.lag-dot.lag-ok   { background: var(--lag-ok); }
+.lag-dot.lag-warn { background: var(--lag-warn); }
+.lag-dot.lag-crit {
+  background: #ef4444;
+  animation: lag-pulse 1s infinite;
+}
+@keyframes lag-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.5); }
+  50%      { box-shadow: 0 0 0 4px rgba(239,68,68,0); }
+}
+
+/* Lag badges (inline pill) */
+.lag-badge {
+  font-size: 8px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.lag-badge.ok   { background: var(--lag-ok-bg);   color: var(--lag-ok); }
+.lag-badge.warn { background: var(--lag-warn-bg); color: var(--lag-warn); }
+.lag-badge.crit { background: var(--lag-crit-bg); color: var(--lag-crit); }
+
+/* Sparkline container */
+.ac-spark {
+  width: 100%;
+  height: 36px;
+  background: var(--bg-input);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.ac-spark svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Topic card (used in dashboard grid) */
+.topic-card {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  transition: all 0.15s;
+  cursor: pointer;
+}
+.topic-card:hover { border-color: #f59e0b; }
+.topic-card .tc-name {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+.topic-card .tc-info {
+  font-size: 10px;
+  color: #71717a;
+  margin-bottom: 10px;
+}
+.topic-card .tc-rate {
+  font-size: 22px;
+  font-weight: 700;
+  color: #fafafa;
+  font-variant-numeric: tabular-nums;
+}
+.topic-card .tc-unit {
+  font-size: 10px;
+  color: #52525b;
+}
+
+/* Throughput bar */
+.tc-bar {
+  height: 4px;
+  background: #27272a;
+  border-radius: 2px;
+  margin-top: 10px;
+  overflow: hidden;
+}
+.tc-bar-fill {
+  height: 100%;
+  border-radius: 2px;
+}
+
+/* Partition health strip */
+.tc-partitions {
+  display: flex;
+  gap: 2px;
+  margin-top: 8px;
+}
+.tc-part {
+  flex: 1;
+  height: 6px;
+  border-radius: 2px;
+}
+
+/* Trend badges */
+.sc-trend {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  margin-left: 6px;
+}
+.trend-up   { background: var(--lag-ok-bg);   color: var(--lag-ok); }
+.trend-down { background: var(--lag-crit-bg); color: var(--lag-crit); }
+.trend-flat { background: #27272a;            color: #a1a1aa; }

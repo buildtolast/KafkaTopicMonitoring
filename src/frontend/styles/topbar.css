@@ -1,0 +1,107 @@
+/* ── Top bar ── */
+#topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 20px;
+  background: var(--bg-topbar);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar-logo {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.topbar-logo span {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.topbar-cluster {
+  background: var(--accent-cluster);
+  color: var(--accent-purple);
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid #312e81;
+  white-space: nowrap;
+}
+
+.topbar-tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.topbar-tab {
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: transparent;
+  transition: all 0.15s;
+}
+.topbar-tab:hover {
+  border-color: var(--border-hover);
+  color: var(--text-secondary);
+}
+.topbar-tab.active {
+  background: #27272a;
+  color: var(--text-bright);
+  border-color: var(--border-hover);
+}
+
+.topbar-spacer { flex: 1; }
+
+.topbar-stat {
+  text-align: center;
+  padding: 0 10px;
+  border-left: 1px solid var(--border);
+}
+.topbar-stat .stat-value {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+.topbar-stat .stat-label {
+  font-size: 8px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.topbar-live {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--live-color);
+  font-weight: 600;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--live-color);
+  border-radius: 50%;
+  box-shadow: 0 0 6px var(--live-color);
+  animation: pulse-live 2s infinite;
+}
+
+.live-dot.disconnected {
+  background: #ef4444;
+  box-shadow: 0 0 6px #ef4444;
+  animation: none;
+}
+
+@keyframes pulse-live {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}

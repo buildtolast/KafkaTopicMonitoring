@@ -1,0 +1,77 @@
+/* ── Design tokens for KafkaWorkflow dashboard ── */
+:root {
+  /* Background palette */
+  --bg-body:      #0a0a1a;
+  --bg-topbar:    #101028;
+  --bg-card:      #111127;
+  --bg-panel:     #0d0d20;
+  --bg-input:     #09090b;
+  --border:       #1e1e3a;
+  --border-hover: #3f3f46;
+
+  /* Text */
+  --text-primary:   #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted:     #64748b;
+  --text-dim:       #475569;
+  --text-faint:     #334155;
+  --text-bright:    #f1f5f9;
+
+  /* Accent */
+  --accent-purple:  #a78bfa;
+  --accent-cluster: #1e1b4b;
+
+  /* App role colors */
+  --role-producer:      #3b82f6;
+  --role-producer-text: #60a5fa;
+  --role-producer-bg:   #172554;
+  --role-consumer:      #10b981;
+  --role-consumer-text: #4ade80;
+  --role-consumer-bg:   #052e16;
+  --role-both:          #8b5cf6;
+  --role-both-text:     #a78bfa;
+  --role-both-bg:       #1e1b4b;
+
+  /* Lag severity */
+  --lag-ok:      #4ade80;
+  --lag-ok-bg:   #052e16;
+  --lag-warn:    #fbbf24;
+  --lag-warn-bg: #422006;
+  --lag-crit:    #fca5a5;
+  --lag-crit-bg: #450a0a;
+
+  /* Live indicator */
+  --live-color: #22c55e;
+
+  /* Font stack */
+  --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* Spacing tokens */
+  --sp-xs:  4px;
+  --sp-sm:  8px;
+  --sp-md:  12px;
+  --sp-lg:  16px;
+  --sp-xl:  20px;
+  --sp-xxl: 24px;
+
+  /* Radii */
+  --radius-sm:  6px;
+  --radius-md:  8px;
+  --radius-lg:  12px;
+  --radius-pill: 20px;
+
+  /* Topbar height */
+  --topbar-h: 44px;
+  /* Side panel width */
+  --panel-w: 260px;
+}
+
+/* Reset */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  font-family: var(--font-family);
+  background: var(--bg-body);
+  color: var(--text-primary);
+  overflow: hidden;
+  height: 100vh;
+}

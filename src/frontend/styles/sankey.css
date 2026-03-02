@@ -1,0 +1,61 @@
+/* ── Sankey-specific styles ── */
+
+.sankey-view {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.sankey-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Flow animation — normal speed */
+.flow-line {
+  animation: flow-move 1.8s linear infinite;
+}
+
+/* Flow animation — fast (high throughput) */
+.flow-line-fast {
+  animation: flow-move 0.8s linear infinite;
+}
+
+@keyframes flow-move {
+  to { stroke-dashoffset: -30; }
+}
+
+/* Rate label pill at midpoint of bezier */
+.flow-label {
+  pointer-events: none;
+}
+
+/* Endpoint connection dots */
+.endpoint-dot {
+  pointer-events: none;
+}
+
+/* Column headers (PRODUCERS / TOPICS / CONSUMERS) */
+.col-header {
+  fill: var(--text-faint);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-anchor: middle;
+}
+
+/* SVG card hover effects */
+.sankey-node { cursor: pointer; }
+.sankey-node:hover rect { stroke-opacity: 0.9; }
+.sankey-node.selected rect { stroke-opacity: 1; stroke-width: 2.5; }
+
+/* Topic node glow */
+.topic-glow { pointer-events: none; }
+
+/* Tiny topic-name labels near endpoints */
+.endpoint-label {
+  pointer-events: none;
+  font-size: 7px;
+  opacity: 0.5;
+}

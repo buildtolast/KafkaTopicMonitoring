@@ -1,0 +1,11 @@
+/* ── Legend overlay (Sankey view) ── */
+
+.sankey-legend {
+  pointer-events: none;
+}
+
+.sankey-legend rect.legend-bg {
+  pointer-events: auto;
+}
+
+/* Legend text styles are handled via SVG attributes in sankey.js */

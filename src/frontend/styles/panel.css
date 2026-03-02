@@ -1,0 +1,98 @@
+/* ── Right detail panel ── */
+
+.detail-panel {
+  padding: 14px 16px;
+}
+
+.panel-empty {
+  padding: 14px 16px;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: center;
+  margin-top: 40px;
+}
+.panel-empty .pe-hint {
+  margin-top: 6px;
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.panel-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.panel-header h3 {
+  font-size: 13px;
+  font-weight: 700;
+  word-break: break-word;
+}
+.panel-header .panel-close {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+}
+.panel-header .panel-close:hover { color: var(--text-primary); }
+
+.panel-sub {
+  font-size: 9px;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.panel-section {
+  font-size: 8px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  margin: 10px 0 5px;
+}
+
+.panel-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+  font-size: 11px;
+}
+.panel-row .pr-key { color: var(--text-secondary); }
+.panel-row .pr-val {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sparkline chart area in panel */
+.panel-sparkline {
+  width: 100%;
+  height: 40px;
+  background: var(--bg-card);
+  border-radius: 5px;
+  margin: 5px 0;
+  overflow: hidden;
+}
+.panel-sparkline svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Partition lag heatmap in panel */
+.panel-heatmap {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.heatmap-cell {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 6px;
+  font-weight: 700;
+}
