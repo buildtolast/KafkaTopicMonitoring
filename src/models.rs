@@ -223,6 +223,10 @@ pub struct AppIdentity {
     pub team: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Topics this application produces to (for building produce edges
+    /// when JMX per-topic producer metrics are unavailable).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub produce_topics: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------

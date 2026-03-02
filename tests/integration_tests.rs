@@ -542,6 +542,7 @@ fn test_build_topology_with_app_mappings() {
                 name: "Payment Service".to_string(),
                 team: Some("fintech".to_string()),
                 color: Some("#8B5CF6".to_string()),
+                produce_topics: vec!["payments".to_string()],
             },
         }],
     };

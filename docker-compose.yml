@@ -19,7 +19,7 @@ services:
     container_name: kfw-kafka
     ports:
       - "9092:9092"       # Client connections from host
-      - "8778:8778"       # Jolokia JMX REST API
+      - "8778:7778"       # Jolokia JMX REST API (mapped: host 8778 → container 7778)
     environment:
       # KRaft mode
       KAFKA_NODE_ID: 1
@@ -46,13 +46,11 @@ services:
       KAFKA_LOG_RETENTION_HOURS: 1
       KAFKA_LOG_SEGMENT_BYTES: 104857600
 
-      # JMX (for Jolokia)
-      KAFKA_JMX_PORT: 9101
-      KAFKA_JMX_HOSTNAME: localhost
-
       # Jolokia JVM agent — exposes JMX via REST at :8778
+      # Note: KAFKA_JMX_PORT is intentionally omitted to avoid port conflicts
+      # with the Jolokia agent. All JMX access goes through Jolokia's REST API.
       KAFKA_OPTS: >-
-        -javaagent:/opt/jolokia/jolokia-jvm.jar=port=8778,host=0.0.0.0,agentContext=/jolokia
+        -javaagent:/opt/jolokia/jolokia-jvm.jar=port=7778,host=0.0.0.0,agentContext=/jolokia
     healthcheck:
       test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:9092 --list || exit 1"]
       interval: 10s

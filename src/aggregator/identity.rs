@@ -49,7 +49,7 @@ pub fn resolve_app_name(
     "unknown".to_string()
 }
 
-/// Resolve additional metadata (team, color) from mappings.
+/// Resolve additional metadata (team, color, produce_topics) from mappings.
 ///
 /// Called separately from `resolve_app_name` to populate optional metadata
 /// fields on app nodes without duplicating the mapping walk logic.
@@ -68,6 +68,26 @@ pub fn resolve_app_metadata(
             return;
         }
     }
+}
+
+/// Resolve which topics an application produces to, from the mapping file.
+///
+/// Returns the `produce_topics` list from the first matching mapping rule.
+/// Falls back to an empty list if no mapping matches or no produce_topics declared.
+pub fn resolve_produce_topics(
+    client_id: Option<&str>,
+    group_id: Option<&str>,
+    principal: Option<&str>,
+    mappings: &AppMappingConfig,
+) -> Vec<String> {
+    for mapping in &mappings.mappings {
+        if matches_mapping(client_id, group_id, principal, &mapping.patterns) {
+            if !mapping.application.produce_topics.is_empty() {
+                return mapping.application.produce_topics.clone();
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// Check whether the given client metadata matches a mapping's patterns.
@@ -168,6 +188,7 @@ mod tests {
                         name: "Order Service".to_string(),
                         team: Some("commerce".to_string()),
                         color: Some("#3B82F6".to_string()),
+                        produce_topics: vec!["orders".to_string(), "order-events".to_string()],
                     },
                 },
                 AppMapping {
@@ -180,6 +201,7 @@ mod tests {
                         name: "Payment Service".to_string(),
                         team: Some("fintech".to_string()),
                         color: None,
+                        produce_topics: vec!["payments".to_string()],
                     },
                 },
                 AppMapping {
@@ -192,6 +214,7 @@ mod tests {
                         name: "Inventory App".to_string(),
                         team: None,
                         color: None,
+                        produce_topics: Vec::new(),
                     },
                 },
             ],
@@ -257,6 +280,21 @@ mod tests {
     }
 
     #[test]
+    fn test_resolve_produce_topics() {
+        let mappings = test_mappings();
+        let topics = resolve_produce_topics(Some("order-svc-001"), None, None, &mappings);
+        assert_eq!(topics, vec!["orders", "order-events"]);
+
+        // No produce_topics declared for Inventory App
+        let topics = resolve_produce_topics(None, None, Some("User:inventory-001"), &mappings);
+        assert!(topics.is_empty());
+
+        // No mapping match at all
+        let topics = resolve_produce_topics(Some("unknown"), None, None, &mappings);
+        assert!(topics.is_empty());
+    }
+
+    #[test]
     fn test_mapping_requires_all_patterns() {
         let mappings = AppMappingConfig {
             mappings: vec![AppMapping {
@@ -269,6 +307,7 @@ mod tests {
                     name: "Order Service".to_string(),
                     team: None,
                     color: None,
+                    produce_topics: Vec::new(),
                 },
             }],
         };

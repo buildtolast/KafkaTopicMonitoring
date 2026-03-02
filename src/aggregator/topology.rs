@@ -107,6 +107,20 @@ pub fn build_topology(
                     }
                 }
             }
+
+            // Resolve produce_topics from mappings — lets us build App→Topic edges
+            // even without per-topic JMX producer metrics.
+            let produce_topics = identity::resolve_produce_topics(
+                Some(&member.client_id),
+                Some(&group.group_id),
+                None,
+                app_mappings,
+            );
+            for topic in produce_topics {
+                if known_topics.contains(topic.as_str()) {
+                    app.produce_topics.entry(topic).or_default();
+                }
+            }
         }
     }
 
@@ -127,11 +141,22 @@ pub fn build_topology(
 
         app.client_ids.insert(client_id.clone());
 
-        // We know the producer rate but not which specific topic it goes to
-        // from the per-client JMX metric alone. We attribute it proportionally
-        // across topics in phase 2. For now, record as a general produce rate.
-        // In the absence of per-topic producer metrics, this is the best we can do.
-        let _ = rate; // used for aggregate below
+        // Attribute JMX per-client produce rate across declared produce_topics.
+        // If no topics declared, we still record the app for aggregate metrics.
+        let produce_topics = identity::resolve_produce_topics(
+            Some(client_id),
+            None,
+            None,
+            app_mappings,
+        );
+        let topic_count = produce_topics.len().max(1) as f64;
+        for topic in produce_topics {
+            if known_topics.contains(topic.as_str()) {
+                let edge = app.produce_topics.entry(topic).or_default();
+                edge.messages_per_sec += rate.messages_per_sec / topic_count;
+                edge.bytes_per_sec += rate.bytes_per_sec / topic_count;
+            }
+        }
     }
 
     // Resolve team/color from identity mappings for each app
@@ -146,10 +171,66 @@ pub fn build_topology(
                 &mut app.team,
                 &mut app.color,
             );
+
+            // Also resolve produce_topics for apps that were only discovered
+            // via JMX (no consumer group) and don't yet have produce_topics set.
+            if app.produce_topics.is_empty() {
+                let produce_topics = identity::resolve_produce_topics(
+                    Some(first_client_id),
+                    first_group_id.map(|s| s.as_str()),
+                    None,
+                    app_mappings,
+                );
+                for topic in produce_topics {
+                    if known_topics.contains(topic.as_str()) {
+                        app.produce_topics.entry(topic).or_default();
+                    }
+                }
+            }
         }
     }
 
-    // --- 4. Build app nodes + edges ---
+    // --- 4. Discover pure-producer apps from mapping config ---
+    //
+    // Apps that only produce (no consumer group, no JMX quota metrics) won't
+    // be found by steps 2–3. Walk the mapping file for any app that declares
+    // produce_topics targeting known topics but hasn't been discovered yet.
+    for mapping in &app_mappings.mappings {
+        if mapping.application.produce_topics.is_empty() {
+            continue;
+        }
+
+        let app_id = app_name_to_id(&mapping.application.name);
+        if apps.contains_key(&app_id) {
+            continue; // already discovered via consumer group or JMX
+        }
+
+        // Check if any declared produce_topics exist in the cluster
+        let has_known_topic = mapping
+            .application
+            .produce_topics
+            .iter()
+            .any(|t| known_topics.contains(t.as_str()));
+
+        if !has_known_topic {
+            continue;
+        }
+
+        let app = apps.entry(app_id).or_insert_with(|| AppAccumulator {
+            label: mapping.application.name.clone(),
+            team: mapping.application.team.clone(),
+            color: mapping.application.color.clone(),
+            ..Default::default()
+        });
+
+        for topic in &mapping.application.produce_topics {
+            if known_topics.contains(topic.as_str()) {
+                app.produce_topics.entry(topic.clone()).or_default();
+            }
+        }
+    }
+
+    // --- 5. Build app nodes + edges ---
     for (app_id, app) in &apps {
         // Compute aggregate rates
         let total_produce_rate: f64 = app

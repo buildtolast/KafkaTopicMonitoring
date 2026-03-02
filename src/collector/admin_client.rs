@@ -20,6 +20,8 @@ use tracing::{debug, warn};
 pub struct KafkaCollector {
     admin: AdminClient<DefaultClientContext>,
     consumer: BaseConsumer,
+    /// Base client config (without group.id) for creating per-group consumers.
+    base_client_config: ClientConfig,
     admin_opts: AdminOptions,
 }
 
@@ -44,7 +46,8 @@ impl KafkaCollector {
 
         let admin: AdminClient<DefaultClientContext> = client_config.create()?;
 
-        // Create a consumer for offset/lag queries
+        // Create a consumer for metadata queries (not for committed offsets — those
+        // need a per-group consumer so we get the correct group's offsets).
         let mut consumer_config = client_config.clone();
         consumer_config.set("group.id", "kfw-collector-internal");
         consumer_config.set("enable.auto.commit", "false");
@@ -55,6 +58,7 @@ impl KafkaCollector {
         Ok(Self {
             admin,
             consumer,
+            base_client_config: client_config,
             admin_opts,
         })
     }
@@ -161,7 +165,10 @@ impl KafkaCollector {
 
     /// Compute consumer lag for a group across all known topics.
     ///
-    /// For each topic-partition: lag = log_end_offset - committed_offset.
+    /// Creates a temporary BaseConsumer with the target group's `group.id` so
+    /// that `committed_offsets()` returns *that* group's committed positions,
+    /// then compares against the high watermark for each partition.
+    ///
     /// Returns empty map on error (non-fatal).
     fn compute_group_lag(
         &self,
@@ -169,6 +176,24 @@ impl KafkaCollector {
         topics: &[TopicInfo],
     ) -> HashMap<String, HashMap<u32, u64>> {
         let mut result: HashMap<String, HashMap<u32, u64>> = HashMap::new();
+
+        // Create a temporary consumer with the target group's ID so that
+        // committed_offsets() queries the correct consumer group.
+        let mut group_config = self.base_client_config.clone();
+        group_config.set("group.id", group_id);
+        group_config.set("enable.auto.commit", "false");
+        group_config.set("client.id", &format!("kfw-lag-{}", group_id));
+
+        let group_consumer: BaseConsumer = match group_config.create() {
+            Ok(c) => c,
+            Err(e) => {
+                warn!(
+                    "Could not create consumer for group {} lag query: {}",
+                    group_id, e
+                );
+                return result;
+            }
+        };
 
         // Build a topic-partition list for committed offset lookup
         let mut tpl = TopicPartitionList::new();
@@ -178,9 +203,8 @@ impl KafkaCollector {
             }
         }
 
-        // Fetch committed offsets for this group
-        let committed = match self
-            .consumer
+        // Fetch committed offsets for the target group
+        let committed = match group_consumer
             .committed_offsets(tpl.clone(), Duration::from_secs(5))
         {
             Ok(offsets) => offsets,
@@ -200,10 +224,11 @@ impl KafkaCollector {
 
             let committed_offset = match element.offset() {
                 Offset::Offset(o) => o,
-                _ => continue, // no committed offset
+                _ => continue, // no committed offset for this topic-partition
             };
 
             // Get the high watermark (log end offset) for this partition
+            // (watermarks don't depend on group, so we can use either consumer)
             match self
                 .consumer
                 .fetch_watermarks(topic, partition, Duration::from_secs(5))

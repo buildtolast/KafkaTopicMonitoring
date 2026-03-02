@@ -7,6 +7,9 @@
 #   1. Match against these patterns (first match wins)
 #   2. Strip common suffixes from group.id (-consumer-group, -consumer, -cg, etc.)
 #   3. Fall back to raw client.id
+#
+# produce_topics: declares which topics the app writes to. Required for building
+# producer → topic edges (Kafka JMX doesn't expose per-client per-topic produce rates).
 
 mappings:
   # ── Order Service ──
@@ -17,6 +20,9 @@ mappings:
       name: "Order Service"
       team: "commerce"
       color: "#3B82F6"
+      produce_topics:
+        - orders
+        - order-events
 
   - patterns:
       group_id: "order-processor-*"
@@ -24,6 +30,9 @@ mappings:
       name: "Order Service"
       team: "commerce"
       color: "#3B82F6"
+      produce_topics:
+        - orders
+        - order-events
 
   # ── Payment Service ──
   # Produces: payments
@@ -34,6 +43,8 @@ mappings:
       name: "Payment Service"
       team: "fintech"
       color: "#8B5CF6"
+      produce_topics:
+        - payments
 
   - patterns:
       group_id: "payment-processor-*"
@@ -41,6 +52,8 @@ mappings:
       name: "Payment Service"
       team: "fintech"
       color: "#8B5CF6"
+      produce_topics:
+        - payments
 
   # ── Inventory Service ──
   # Produces: inventory-updates
@@ -51,6 +64,8 @@ mappings:
       name: "Inventory Service"
       team: "warehouse"
       color: "#10B981"
+      produce_topics:
+        - inventory-updates
 
   - patterns:
       group_id: "inventory-manager-*"
@@ -58,6 +73,8 @@ mappings:
       name: "Inventory Service"
       team: "warehouse"
       color: "#10B981"
+      produce_topics:
+        - inventory-updates
 
   # ── Notification Service ──
   # Produces: notifications
@@ -68,6 +85,8 @@ mappings:
       name: "Notification Service"
       team: "platform"
       color: "#F59E0B"
+      produce_topics:
+        - notifications
 
   - patterns:
       group_id: "notification-sender-*"
@@ -75,6 +94,8 @@ mappings:
       name: "Notification Service"
       team: "platform"
       color: "#F59E0B"
+      produce_topics:
+        - notifications
 
   # ── Analytics Engine ──
   # Consumes: orders, payments, inventory-updates (slow — builds lag)
