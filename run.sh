@@ -17,9 +17,6 @@ set -euo pipefail
 # ── Kafka ────────────────────────────────────────────────────────────────────
 export KAFKA_BOOTSTRAP_SERVERS="${KAFKA_BOOTSTRAP_SERVERS:-localhost:9092}"
 
-# ── JMX (optional — enables throughput metrics) ──────────────────────────────
-# export KAFKA_JMX_ENDPOINTS="localhost:8778"
-
 # ── Server ───────────────────────────────────────────────────────────────────
 export SERVER_HOST="${SERVER_HOST:-127.0.0.1}"
 export SERVER_PORT="${SERVER_PORT:-8080}"
@@ -60,7 +57,6 @@ print_help() {
     echo ""
     echo "Environment Variables:"
     echo "  KAFKA_BOOTSTRAP_SERVERS    Kafka broker addresses          (default: localhost:9092)"
-    echo "  KAFKA_JMX_ENDPOINTS        Jolokia JMX endpoints host:port (default: none)"
     echo "  KAFKA_SECURITY_PROTOCOL    Security protocol               (PLAINTEXT | SSL | SASL_PLAINTEXT | SASL_SSL)"
     echo "  KAFKA_SASL_MECHANISM       SASL mechanism                  (PLAIN | SCRAM-SHA-256 | SCRAM-SHA-512)"
     echo "  KAFKA_USERNAME             SASL username / API Key"
@@ -76,7 +72,6 @@ print_help() {
     echo "Examples:"
     echo "  ./run.sh --full                                    # Easiest first run"
     echo "  KAFKA_BOOTSTRAP_SERVERS=broker:9092 ./run.sh       # External Kafka"
-    echo "  KAFKA_JMX_ENDPOINTS=broker:8778 ./run.sh           # With JMX metrics"
     echo "  DEFAULT_LAYOUT=dashboard ./run.sh                  # Start in dashboard view"
     echo "  RUST_LOG=debug ./run.sh                            # Verbose logging"
 }
@@ -86,7 +81,6 @@ print_config() {
     echo "│  KafkaWorkflow                                            │"
     echo "├───────────────────────────────────────────────────────────┤"
     echo "│  Brokers:        ${KAFKA_BOOTSTRAP_SERVERS}"
-    echo "│  JMX:            ${KAFKA_JMX_ENDPOINTS:-none}"
     echo "│  Server:         ${SERVER_HOST}:${SERVER_PORT}"
     echo "│  Layout:         ${DEFAULT_LAYOUT}"
     echo "│  Poll Interval:  ${POLL_INTERVAL_SECS}s"
@@ -112,9 +106,6 @@ run_cargo() {
         "--default-layout" "${DEFAULT_LAYOUT}"
     )
 
-    if [[ -n "${KAFKA_JMX_ENDPOINTS:-}" ]]; then
-        ARGS+=("--kafka-jmx-endpoints" "${KAFKA_JMX_ENDPOINTS}")
-    fi
     if [[ -n "${KAFKA_SECURITY_PROTOCOL:-}" ]]; then
         ARGS+=("--kafka-security-protocol" "${KAFKA_SECURITY_PROTOCOL}")
     fi
@@ -149,9 +140,6 @@ run_release() {
         "--default-layout" "${DEFAULT_LAYOUT}"
     )
 
-    if [[ -n "${KAFKA_JMX_ENDPOINTS:-}" ]]; then
-        ARGS+=("--kafka-jmx-endpoints" "${KAFKA_JMX_ENDPOINTS}")
-    fi
     if [[ -n "${KAFKA_SECURITY_PROTOCOL:-}" ]]; then
         ARGS+=("--kafka-security-protocol" "${KAFKA_SECURITY_PROTOCOL}")
     fi
@@ -197,9 +185,8 @@ run_full() {
 
     echo ""
 
-    # Point at the Docker Kafka + Jolokia
+    # Point at the Docker Kafka
     export KAFKA_BOOTSTRAP_SERVERS="localhost:9092"
-    export KAFKA_JMX_ENDPOINTS="localhost:8778"
 
     run_cargo
 }
@@ -210,11 +197,10 @@ run_docker() {
     docker compose up -d --build
     echo ""
     echo "Kafka:     localhost:9092"
-    echo "Jolokia:   http://localhost:8778/jolokia/"
     echo "Simulator: running (5 producers, 4 consumers)"
     echo ""
     echo "To run the dashboard:"
-    echo "  KAFKA_BOOTSTRAP_SERVERS=localhost:9092 KAFKA_JMX_ENDPOINTS=localhost:8778 ./run.sh"
+    echo "  KAFKA_BOOTSTRAP_SERVERS=localhost:9092 ./run.sh"
     echo ""
     echo "Logs:  docker compose logs -f"
     echo "Stop:  ./run.sh --stop"
@@ -238,12 +224,8 @@ run_confluent() {
     export KAFKA_SECURITY_PROTOCOL="SASL_SSL"
     export KAFKA_SASL_MECHANISM="PLAIN"
 
-    # No JMX for Confluent Cloud (managed service)
-    unset KAFKA_JMX_ENDPOINTS 2>/dev/null || true
-
     echo ""
-    echo "Note: JMX metrics are unavailable on Confluent Cloud (managed brokers)."
-    echo "      Topology will show consumer groups and lag, but no throughput rates."
+    echo "Throughput rates are computed from watermark diffs (no broker-side JMX needed)."
     echo ""
 
     run_cargo
