@@ -706,13 +706,68 @@ var Sankey = (function() {
   }
 
   function highlightNode(svg, nodeId) {
+    // Build the set of all nodes in the data flow path
+    var highlightSet = {};
+    highlightSet[nodeId] = true;
+
+    var topo = State.topology;
+    var edges = topo.edges || [];
+
+    // Find topics connected to this node (both produce and consume edges)
+    var connectedTopicIds = {};
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      if (e.direction === 'produce' && e.source === nodeId) {
+        connectedTopicIds[e.target] = true;
+        highlightSet[e.target] = true;
+      }
+      if (e.direction === 'consume' && e.target === nodeId) {
+        connectedTopicIds[e.source] = true;
+        highlightSet[e.source] = true;
+      }
+    }
+
+    // Find all apps on the OTHER side of those topics
+    // (producers if we selected a consumer, consumers if we selected a producer)
+    for (var j = 0; j < edges.length; j++) {
+      var e2 = edges[j];
+      if (e2.direction === 'produce' && connectedTopicIds[e2.target]) {
+        highlightSet[e2.source] = true; // producer feeding same topic
+      }
+      if (e2.direction === 'consume' && connectedTopicIds[e2.source]) {
+        highlightSet[e2.target] = true; // consumer reading same topic
+      }
+    }
+
+    // Apply selection-active dimming to SVG
+    svg.classList.add('selection-active');
+
+    // Highlight matching nodes
     var nodeGroups = svg.querySelectorAll('.sankey-node');
-    for (var i = 0; i < nodeGroups.length; i++) {
-      var g = nodeGroups[i];
-      if (g.getAttribute('data-node-id') === nodeId) {
+    for (var ni = 0; ni < nodeGroups.length; ni++) {
+      var g = nodeGroups[ni];
+      var nid = g.getAttribute('data-node-id');
+      if (nid === nodeId) {
         g.classList.add('selected');
+        g.classList.add('selection-connected');
+      } else if (highlightSet[nid]) {
+        g.classList.remove('selected');
+        g.classList.add('selection-connected');
       } else {
         g.classList.remove('selected');
+        g.classList.remove('selection-connected');
+      }
+    }
+
+    // Highlight matching flows
+    var allFlows = svg.querySelectorAll('.flow-group');
+    for (var fi = 0; fi < allFlows.length; fi++) {
+      var src = allFlows[fi].getAttribute('data-source');
+      var tgt = allFlows[fi].getAttribute('data-target');
+      if (highlightSet[src] && highlightSet[tgt]) {
+        allFlows[fi].classList.add('selection-connected');
+      } else {
+        allFlows[fi].classList.remove('selection-connected');
       }
     }
   }

@@ -52,6 +52,13 @@
 .sankey-node:hover rect { stroke-opacity: 0.8; }
 .sankey-node.selected rect { stroke-opacity: 1; stroke-width: 2; }
 
+/* ── Selection-highlight dimming ── */
+/* When a node is clicked, unrelated elements dim to show full data flow path */
+.sankey-svg.selection-active .sankey-node { opacity: 0.15; transition: opacity 0.2s; }
+.sankey-svg.selection-active .flow-group { opacity: 0.06; transition: opacity 0.2s; }
+.sankey-svg.selection-active .sankey-node.selection-connected { opacity: 1; transition: opacity 0.2s; }
+.sankey-svg.selection-active .flow-group.selection-connected { opacity: 1; transition: opacity 0.2s; }
+
 /* ── Hover-highlight dimming ── */
 /* When a node is hovered, unrelated elements dim */
 .sankey-svg.hover-active .sankey-node { opacity: 0.15; transition: opacity 0.2s; }
