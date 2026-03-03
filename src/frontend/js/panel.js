@@ -282,6 +282,45 @@ var Panel = (function() {
       section(w, 'Lag Summary');
       row(w, 'Total Lag', formatNumber(totalLag), null, { color: lagColor(totalLag) });
     }
+
+    // All topics — scrollable list at bottom
+    var allTopics = topology.nodes.filter(function(n) { return n.kind === 'topic'; });
+    if (allTopics.length > 0) {
+      section(w, 'All Topics (' + allTopics.length + ')');
+      var topicList = el('div', { className: 'panel-topic-list' });
+
+      // Collect which topics this app is connected to
+      var myTopics = {};
+      if (producedEdges) producedEdges.forEach(function(e) { myTopics[e.target] = 'produce'; });
+      if (consumedEdges) consumedEdges.forEach(function(e) { myTopics[e.source] = 'consume'; });
+
+      allTopics.forEach(function(t) {
+        var tc = topicColor(t.id);
+        var tName = t.label || t.id.replace('topic:', '');
+        var inRate = computeTopicInRate(t);
+        var isMine = myTopics[t.id];
+
+        var tRow = el('div', { className: 'ptl-row' + (isMine ? ' ptl-connected' : '') });
+        tRow.appendChild(el('span', { className: 'ptl-dot', style: { background: tc } }));
+        var nameSpan = el('span', { className: 'ptl-name' }, tName);
+        if (isMine) nameSpan.style.color = tc;
+        tRow.appendChild(nameSpan);
+        if (isMine) {
+          var arrow = isMine === 'produce' ? '\u2192' : '\u2190';
+          tRow.appendChild(el('span', { className: 'ptl-dir' }, arrow));
+        }
+        tRow.appendChild(el('span', { className: 'ptl-rate' }, formatRateShort(inRate)));
+
+        // Click to select the topic node
+        (function(topicId) {
+          tRow.addEventListener('click', function() { State.selectNode(topicId); });
+        })(t.id);
+
+        topicList.appendChild(tRow);
+      });
+
+      w.appendChild(topicList);
+    }
   }
 
   function renderPanelSparkline(color, gradientId) {
