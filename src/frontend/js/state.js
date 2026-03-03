@@ -24,6 +24,34 @@ var State = (function() {
     catch(e) {}
   }
 
+  // Merge auto-detected producers that share the same label
+  function mergeAutoProducers(nodes, edges) {
+    var autoByLabel = {};
+    for (var mi = 0; mi < nodes.length; mi++) {
+      var mn = nodes[mi];
+      if (!(mn.metadata && mn.metadata.auto_detected)) continue;
+      if (!autoByLabel[mn.label]) autoByLabel[mn.label] = [];
+      autoByLabel[mn.label].push(mn);
+    }
+    var merged = false;
+    for (var mergeLabel in autoByLabel) {
+      var group = autoByLabel[mergeLabel];
+      if (group.length < 2) continue;
+      var keepId = group[0].id;
+      var removeIds = {};
+      for (var gi = 1; gi < group.length; gi++) {
+        removeIds[group[gi].id] = true;
+      }
+      for (var ei = 0; ei < edges.length; ei++) {
+        if (removeIds[edges[ei].source]) edges[ei].source = keepId;
+        if (removeIds[edges[ei].target]) edges[ei].target = keepId;
+      }
+      nodes = nodes.filter(function(n) { return !removeIds[n.id]; });
+      merged = true;
+    }
+    return { nodes: nodes, edges: edges, merged: merged };
+  }
+
   var state = {
     topology: { nodes: [], edges: [] },
     selectedNode: null,
@@ -131,34 +159,9 @@ var State = (function() {
       if (invChanged) saveProducerInventory(inventory);
 
       // 5. Merge auto-detected producers that share the same user-assigned name
-      var autoByLabel = {};
-      for (var mi = 0; mi < nodes.length; mi++) {
-        var mn = nodes[mi];
-        if (!(mn.metadata && mn.metadata.auto_detected)) continue;
-        if (!autoByLabel[mn.label]) autoByLabel[mn.label] = [];
-        autoByLabel[mn.label].push(mn);
-      }
-      for (var mergeLabel in autoByLabel) {
-        var group = autoByLabel[mergeLabel];
-        if (group.length < 2) continue;
-        // Keep the first node as canonical; redirect edges from others
-        var keepId = group[0].id;
-        var removeIds = {};
-        for (var gi = 1; gi < group.length; gi++) {
-          removeIds[group[gi].id] = true;
-        }
-        // Redirect edges from removed nodes to the kept node
-        for (var ei2 = 0; ei2 < edges.length; ei2++) {
-          if (removeIds[edges[ei2].source]) {
-            edges[ei2].source = keepId;
-          }
-          if (removeIds[edges[ei2].target]) {
-            edges[ei2].target = keepId;
-          }
-        }
-        // Remove duplicate nodes
-        nodes = nodes.filter(function(n) { return !removeIds[n.id]; });
-      }
+      var merged = mergeAutoProducers(nodes, edges);
+      nodes = merged.nodes;
+      edges = merged.edges;
 
       state.topology = { nodes: nodes, edges: edges };
       state.lastUpdated = new Date();
@@ -229,11 +232,13 @@ var State = (function() {
       }
       // Re-apply to current topology nodes
       var topo = state.topology;
-      for (var i = 0; i < topo.nodes.length; i++) {
-        var n = topo.nodes[i];
+      var topoNodes = topo.nodes;
+      var topoEdges = topo.edges;
+      for (var i = 0; i < topoNodes.length; i++) {
+        var n = topoNodes[i];
         if (n.metadata && n.metadata.auto_detected) {
-          for (var j = 0; j < topo.edges.length; j++) {
-            var e = topo.edges[j];
+          for (var j = 0; j < topoEdges.length; j++) {
+            var e = topoEdges[j];
             if (e.source === n.id && e.direction === 'produce') {
               var t = e.target.replace('topic:', '');
               if (t === topic) {
@@ -243,7 +248,10 @@ var State = (function() {
           }
         }
       }
-      state.emit('topologyChanged', topo);
+      // Merge producers that now share the same name
+      var merged = mergeAutoProducers(topoNodes, topoEdges);
+      state.topology = { nodes: merged.nodes, edges: merged.edges };
+      state.emit('topologyChanged', state.topology);
     },
 
     getProducerName: function(topic) {
