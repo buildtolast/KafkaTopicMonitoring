@@ -428,17 +428,22 @@ var Sankey = (function() {
         fill: '#52525b', 'font-size': '9', 'font-weight': '400'
       }));
 
-      // Topic list (vertical)
+      // Topic list (vertical) with per-topic rates
       var pEdges = producedTopicMap[app.id] || [];
       pEdges.forEach(function(pe, idx) {
         var tc = topicColor(pe.target);
         var tName = stripPrefix(pe.target);
         var lineY = pos.t + CARD_TOP + idx * TOPIC_LN + TOPIC_LN * 0.5;
+        var edgeRate = (pe.metrics && pe.metrics.messages_per_sec) || 0;
+        var rateLabel = formatRateShort(edgeRate);
         g.appendChild(svgEl('circle', {
           cx: pos.l + S(14), cy: lineY, r: S(3.5), fill: tc, opacity: '.7'
         }));
-        g.appendChild(svgText(pos.l + S(24), lineY + 3, truncSvg(tName, pos.w - S(32), 8), {
+        g.appendChild(svgText(pos.l + S(24), lineY + 3, truncSvg(tName, pos.w - S(68), 8), {
           fill: tc, 'font-size': '8', opacity: '.6'
+        }));
+        g.appendChild(svgText(pos.l + pos.w - S(10), lineY + 3, rateLabel, {
+          fill: tc, 'font-size': '8', opacity: '.5', 'text-anchor': 'end'
         }));
       });
 
@@ -543,17 +548,22 @@ var Sankey = (function() {
         fill: '#52525b', 'font-size': '9', 'font-weight': '400'
       }));
 
-      // Topic list (vertical)
+      // Topic list (vertical) with per-topic rates
       var cEdges = consumedTopicMap[app.id] || [];
       cEdges.forEach(function(ce, idx) {
         var tc = topicColor(ce.source);
         var cName = stripPrefix(ce.source);
         var lineY = pos.t + CARD_TOP + idx * TOPIC_LN + TOPIC_LN * 0.5;
+        var edgeRate = (ce.metrics && ce.metrics.messages_per_sec) || 0;
+        var rateLabel = formatRateShort(edgeRate);
         g.appendChild(svgEl('circle', {
           cx: pos.l + S(14), cy: lineY, r: S(3.5), fill: tc, opacity: '.7'
         }));
-        g.appendChild(svgText(pos.l + S(24), lineY + 3, truncSvg(cName, pos.w - S(32), 8), {
+        g.appendChild(svgText(pos.l + S(24), lineY + 3, truncSvg(cName, pos.w - S(68), 8), {
           fill: tc, 'font-size': '8', opacity: '.6'
+        }));
+        g.appendChild(svgText(pos.l + pos.w - S(10), lineY + 3, rateLabel, {
+          fill: tc, 'font-size': '8', opacity: '.5', 'text-anchor': 'end'
         }));
       });
 
