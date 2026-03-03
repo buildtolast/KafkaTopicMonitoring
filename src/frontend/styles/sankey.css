@@ -128,3 +128,73 @@
   font-size: 13px;
   margin-left: 1px;
 }
+
+/* ── Focus mode indicator bar ── */
+.sankey-focus-bar {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(13, 13, 32, 0.92);
+  border: 1px solid rgba(167, 139, 250, 0.25);
+  border-radius: 8px;
+  padding: 5px 10px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: sfb-in 0.25s ease-out;
+}
+
+@keyframes sfb-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.sfb-icon {
+  color: #a78bfa;
+  font-size: 10px;
+}
+
+.sfb-label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.sfb-name {
+  color: #a78bfa;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sfb-count {
+  color: #475569;
+  font-size: 10px;
+  font-weight: 400;
+  margin-left: 2px;
+}
+
+.sfb-clear {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #94a3b8;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  margin-left: 4px;
+  transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+
+.sfb-clear:hover {
+  background: rgba(167, 139, 250, 0.15);
+  border-color: rgba(167, 139, 250, 0.3);
+  color: #e2e8f0;
+}

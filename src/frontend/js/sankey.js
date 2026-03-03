@@ -75,6 +75,24 @@ var Sankey = (function() {
 
     var nodes = topology.nodes || [];
     var edges = topology.edges || [];
+
+    // ── Focus mode: filter to selected node's neighborhood ──
+    var focusNode = State.selectedNode;
+    if (focusNode) {
+      var neighborIds = {};
+      neighborIds[focusNode] = true;
+      edges.forEach(function(e) {
+        if (e.source === focusNode || e.target === focusNode) {
+          neighborIds[e.source] = true;
+          neighborIds[e.target] = true;
+        }
+      });
+      nodes = nodes.filter(function(n) { return neighborIds[n.id]; });
+      edges = edges.filter(function(e) {
+        return neighborIds[e.source] && neighborIds[e.target];
+      });
+    }
+
     if (nodes.length === 0) {
       container.innerHTML += '<div style="color:#64748b;text-align:center;margin-top:120px;font-size:13px;">Waiting for topology data\u2026</div>';
       return;
@@ -84,8 +102,9 @@ var Sankey = (function() {
     var containerW = container.clientWidth || 1200;
     var zoom = getZoom();
     var W = Math.round(containerW / zoom);
-    // Spatial scale factor — maps design-time 1050 coords → real pixels
-    var s = W / REF_W;
+    // Spatial scale factor — responsive to container width (zoom-independent)
+    // so card dimensions scale uniformly with fonts at any zoom level
+    var s = containerW / REF_W;
     function S(v) { return v * s; }
 
     // Layout constants (proportional to W)
@@ -602,6 +621,29 @@ var Sankey = (function() {
     }
 
     container.appendChild(svg);
+
+    // ── Focus mode overlay indicator ──
+    if (focusNode) {
+      var focusBar = document.createElement('div');
+      focusBar.className = 'sankey-focus-bar';
+      var focusNodeData = State.getNode(focusNode);
+      var focusName = focusNodeData
+        ? (focusNodeData.label || stripPrefix(focusNodeData.id))
+        : stripPrefix(focusNode);
+      var connCount = 0;
+      for (var k in connectedNodes[focusNode] || {}) connCount++;
+      focusBar.innerHTML =
+        '<span class="sfb-icon">◉</span>' +
+        '<span class="sfb-label">Focus:</span> ' +
+        '<span class="sfb-name">' + focusName + '</span>' +
+        '<span class="sfb-count">' + connCount + ' connected</span>' +
+        '<button class="sfb-clear" title="Show all nodes">✕ Show all</button>';
+      focusBar.querySelector('.sfb-clear').addEventListener('click', function(ev) {
+        ev.stopPropagation();
+        State.deselectNode();
+      });
+      container.appendChild(focusBar);
+    }
   }
 
   function resolveEdgeTopic(edge, nodes) {

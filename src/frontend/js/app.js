@@ -34,17 +34,9 @@ var App = (function() {
 
     State.on('nodeSelected', function(nodeId) {
       Panel.render(nodeId, State.topology);
-      // Update selected state on sankey nodes
-      var svg = document.querySelector('.sankey-svg');
-      if (svg) {
-        var groups = svg.querySelectorAll('.sankey-node');
-        for (var i = 0; i < groups.length; i++) {
-          if (groups[i].getAttribute('data-node-id') === nodeId) {
-            groups[i].classList.add('selected');
-          } else {
-            groups[i].classList.remove('selected');
-          }
-        }
+      // Re-render sankey to apply/remove focus mode
+      if (State.currentView === 'sankey') {
+        Sankey.render(State.topology || { nodes: [], edges: [] });
       }
     });
 
