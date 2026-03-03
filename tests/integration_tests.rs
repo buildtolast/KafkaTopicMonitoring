@@ -746,6 +746,39 @@ fn test_topology_graph_json_roundtrip() {
 }
 
 #[test]
+fn test_auto_detected_serializes_correctly() {
+    // auto_detected: true should appear in JSON
+    let mut meta = NodeMetadata::default();
+    meta.auto_detected = true;
+    let node = TopologyNode {
+        id: "app:_unknown-producer-metrics".to_string(),
+        kind: NodeKind::App,
+        label: "Unknown (metrics)".to_string(),
+        metadata: meta,
+    };
+    let json = serde_json::to_string(&node).unwrap();
+    assert!(
+        json.contains("\"auto_detected\":true"),
+        "auto_detected: true should serialize; got: {}",
+        json
+    );
+
+    // auto_detected: false (default) should be omitted
+    let normal_node = TopologyNode {
+        id: "app:order-service".to_string(),
+        kind: NodeKind::App,
+        label: "Order Service".to_string(),
+        metadata: NodeMetadata::default(),
+    };
+    let json2 = serde_json::to_string(&normal_node).unwrap();
+    assert!(
+        !json2.contains("auto_detected"),
+        "auto_detected: false should be omitted; got: {}",
+        json2
+    );
+}
+
+#[test]
 fn test_ws_message_topology_snapshot_serialization() {
     let graph = sample_topology();
     let msg = WsMessage::TopologySnapshot {

@@ -395,29 +395,46 @@ var Sankey = (function() {
       var rc = roleColor(app);
       var rl = roleLabel(app);
       var rate = computeProduceRate(app);
+      var isAutoDetected = app.metadata && app.metadata.auto_detected;
 
-      // Card background — thin stroke
-      g.appendChild(svgEl('rect', {
+      // Card background — dashed stroke for auto-detected, solid for mapped
+      var cardAttrs = {
         x: pos.l, y: pos.t, width: pos.w, height: pos.h, rx: S(8),
-        fill: '#111127', stroke: rc, 'stroke-width': '1', 'stroke-opacity': '.4'
-      }));
+        fill: '#111127', stroke: rc, 'stroke-width': '1',
+        'stroke-opacity': isAutoDetected ? '.5' : '.4'
+      };
+      if (isAutoDetected) cardAttrs['stroke-dasharray'] = '6 4';
+      g.appendChild(svgEl('rect', cardAttrs));
 
       // Role badge
-      var rbBg = rl === 'P+C' ? '#1e1b4b' : '#0c1a2e';
-      var rbColor = rl === 'P+C' ? '#a78bfa' : '#60a5fa';
-      var rbW = S(rl === 'P+C' ? 28 : 24);
-      g.appendChild(svgEl('rect', {
-        x: pos.l + pos.w - rbW - S(4), y: pos.t + S(5),
-        width: rbW, height: S(14), rx: S(7), fill: rbBg
-      }));
-      g.appendChild(svgText(pos.l + pos.w - rbW / 2 - S(4), pos.t + S(14), rl, {
-        'text-anchor': 'middle', fill: rbColor, 'font-size': '9', 'font-weight': '600'
-      }));
+      if (isAutoDetected) {
+        // "?" badge in amber for auto-detected producers
+        var qW = S(20);
+        g.appendChild(svgEl('rect', {
+          x: pos.l + pos.w - qW - S(4), y: pos.t + S(5),
+          width: qW, height: S(14), rx: S(7), fill: '#451a03'
+        }));
+        g.appendChild(svgText(pos.l + pos.w - qW / 2 - S(4), pos.t + S(14), '?', {
+          'text-anchor': 'middle', fill: '#fbbf24', 'font-size': '10', 'font-weight': '700'
+        }));
+      } else {
+        var rbBg = rl === 'P+C' ? '#1e1b4b' : '#0c1a2e';
+        var rbColor = rl === 'P+C' ? '#a78bfa' : '#60a5fa';
+        var rbW = S(rl === 'P+C' ? 28 : 24);
+        g.appendChild(svgEl('rect', {
+          x: pos.l + pos.w - rbW - S(4), y: pos.t + S(5),
+          width: rbW, height: S(14), rx: S(7), fill: rbBg
+        }));
+        g.appendChild(svgText(pos.l + pos.w - rbW / 2 - S(4), pos.t + S(14), rl, {
+          'text-anchor': 'middle', fill: rbColor, 'font-size': '9', 'font-weight': '600'
+        }));
+      }
 
       // Name
-      var prodMaxNameW = pos.w - S(12) - rbW - S(12);
+      var badgeW = isAutoDetected ? S(20) : S(rl === 'P+C' ? 28 : 24);
+      var prodMaxNameW = pos.w - S(12) - badgeW - S(12);
       g.appendChild(svgText(pos.l + S(12), pos.t + S(18), truncSvg(app.label || stripPrefix(app.id), prodMaxNameW, 12), {
-        fill: '#e2e8f0', 'font-size': '12', 'font-weight': '500'
+        fill: isAutoDetected ? '#a8a29e' : '#e2e8f0', 'font-size': '12', 'font-weight': '500'
       }));
 
       // Rate
@@ -447,6 +464,14 @@ var Sankey = (function() {
           fill: tc, 'font-size': '8', opacity: '.5', 'text-anchor': 'end'
         }));
       });
+
+      // Hint text for auto-detected (unknown) producers
+      if (isAutoDetected) {
+        var hintY = pos.t + pos.h - S(8);
+        g.appendChild(svgText(pos.l + S(12), hintY, 'Map in app-mappings.yaml', {
+          fill: '#78716c', 'font-size': '7', 'font-style': 'italic'
+        }));
+      }
 
       g.addEventListener('click', function() { State.selectNode(app.id); });
       svg.appendChild(g);

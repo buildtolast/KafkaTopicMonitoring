@@ -100,6 +100,16 @@ pub struct NodeMetadata {
     /// Optional display color override (from app-mappings.yaml).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+
+    /// Whether this node was auto-detected (not from config).
+    /// Used by the frontend to render placeholder styling (dashed border, hint text).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_detected: bool,
+}
+
+/// Serde helper: skip serializing `false` booleans.
+fn is_false(v: &bool) -> bool {
+    !v
 }
 
 /// A directed edge in the topology graph: produce or consume flow.

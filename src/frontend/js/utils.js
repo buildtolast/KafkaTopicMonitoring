@@ -102,6 +102,7 @@ function lagText(lag) {
 /* ── Role colors ── */
 function roleColor(node) {
   var meta = node.metadata || {};
+  if (meta.auto_detected) return '#d97706';
   var produces = false, consumes = false;
   var edges = State.topology.edges;
   for (var i = 0; i < edges.length; i++) {
@@ -114,6 +115,8 @@ function roleColor(node) {
 }
 
 function roleLabel(node) {
+  var meta = node.metadata || {};
+  if (meta.auto_detected) return '?';
   var produces = false, consumes = false;
   var edges = State.topology.edges;
   for (var i = 0; i < edges.length; i++) {
@@ -133,6 +136,8 @@ function roleCssClass(node) {
 }
 
 function roleFullLabel(node) {
+  var meta = node.metadata || {};
+  if (meta.auto_detected) return 'Unknown Producer';
   var label = roleLabel(node);
   if (label === 'P+C') return 'Producer + Consumer';
   if (label === 'P') return 'Producer';

@@ -211,3 +211,18 @@
 .trend-up   { background: var(--lag-ok-bg);   color: var(--lag-ok); }
 .trend-down { background: var(--lag-crit-bg); color: var(--lag-crit); }
 .trend-flat { background: #27272a;            color: #a1a1aa; }
+
+/* ── Auto-detected (unknown) producer cards ── */
+.app-card.auto-detected {
+  border-style: dashed;
+  border-color: #78716c;
+}
+.app-card.auto-detected .ac-name {
+  color: #a8a29e;
+}
+.app-card.auto-detected .ac-hint {
+  font-size: 9px;
+  color: #78716c;
+  margin-top: 6px;
+  font-style: italic;
+}

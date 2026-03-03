@@ -130,7 +130,9 @@ var Dashboard = (function() {
     var rl = roleLabel(app);
     var isCrit = totalLag > 1000;
 
-    var card = el('div', { className: 'app-card' + (isCrit ? ' lag-critical' : '') });
+    var isAutoDetected = app.metadata && app.metadata.auto_detected;
+    var cardClass = 'app-card' + (isCrit ? ' lag-critical' : '') + (isAutoDetected ? ' auto-detected' : '');
+    var card = el('div', { className: cardClass });
     card.addEventListener('click', function() { State.selectNode(app.id); });
 
     // Header
@@ -208,6 +210,12 @@ var Dashboard = (function() {
         style: { fontWeight: '600', color: lagColor(totalLag) }
       }, formatNumber(totalLag)));
       card.appendChild(lagDiv);
+    }
+
+    // Hint for auto-detected (unknown) producers
+    if (isAutoDetected) {
+      card.appendChild(el('div', { className: 'ac-hint' },
+        'Unknown producer \u2014 configure in app-mappings.yaml'));
     }
 
     return card;

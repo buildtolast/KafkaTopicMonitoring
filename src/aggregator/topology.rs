@@ -17,6 +17,7 @@ struct AppAccumulator {
     consume_topics: HashMap<String, EdgeMetrics>,
     team: Option<String>,
     color: Option<String>,
+    auto_detected: bool,
 }
 
 /// Build the full topology graph from collected data sources.
@@ -195,6 +196,49 @@ pub fn build_topology(
         }
     }
 
+    // --- 3.5. Auto-detect orphan producers from watermark activity ---
+    //
+    // Topics with messages_in_per_sec > 0 but no produce edge after steps 2+3
+    // have active but unmapped producers. Create synthetic "Unknown Producer"
+    // app nodes so the topology visualises all active data flow.
+    {
+        let topics_with_producers: HashSet<String> = apps
+            .values()
+            .flat_map(|app| app.produce_topics.keys().cloned())
+            .collect();
+
+        for topic in &kafka_snapshot.topics {
+            // Skip if topic already has a mapped producer
+            if topics_with_producers.contains(&topic.name) {
+                continue;
+            }
+
+            // Skip if topic has no measurable production activity
+            let has_activity = kafka_snapshot
+                .topic_rates
+                .get(&topic.name)
+                .map_or(false, |r| r.messages_in_per_sec > 0.0);
+
+            if !has_activity {
+                continue;
+            }
+
+            // Create a synthetic producer node for this orphan topic
+            let app_id = format!("_unknown-producer-{}", topic.name);
+            let label = format!("Unknown ({})", topic.name);
+
+            let app = apps.entry(app_id).or_insert_with(|| AppAccumulator {
+                label,
+                auto_detected: true,
+                ..Default::default()
+            });
+
+            app.produce_topics
+                .entry(topic.name.clone())
+                .or_default();
+        }
+    }
+
     // --- 4. Build app nodes + edges ---
     for (app_id, app) in &apps {
         nodes.push(TopologyNode {
@@ -207,6 +251,7 @@ pub fn build_topology(
                 consumer_groups: app.consumer_groups.iter().cloned().collect(),
                 team: app.team.clone(),
                 color: app.color.clone(),
+                auto_detected: app.auto_detected,
                 ..Default::default()
             },
         });
@@ -541,6 +586,166 @@ mod tests {
         assert!(
             app_node.metadata.total_consume_rate.is_some(),
             "app should have total_consume_rate"
+        );
+    }
+
+    // ── Auto-detected (orphan) producer tests ──
+
+    #[test]
+    fn test_orphan_topic_gets_unknown_producer() {
+        let mut snapshot = make_snapshot();
+        // "payments" has activity but no mapped producer or consumer
+        snapshot.topic_rates.insert(
+            "payments".to_string(),
+            TopicRates {
+                messages_in_per_sec: 200.0,
+                bytes_in_per_sec: 0.0,
+                bytes_out_per_sec: 0.0,
+            },
+        );
+        let mappings = AppMappingConfig::default();
+        let graph = build_topology(&snapshot, &mappings);
+
+        let unknown = graph
+            .nodes
+            .iter()
+            .find(|n| n.id == "app:_unknown-producer-payments");
+        assert!(unknown.is_some(), "should create unknown producer node");
+        let node = unknown.unwrap();
+        assert_eq!(node.label, "Unknown (payments)");
+        assert!(node.metadata.auto_detected);
+
+        // Should have a produce edge
+        let edge = graph
+            .edges
+            .iter()
+            .find(|e| {
+                e.source == "app:_unknown-producer-payments"
+                    && e.direction == FlowDirection::Produce
+            });
+        assert!(edge.is_some(), "should have produce edge from unknown producer");
+    }
+
+    #[test]
+    fn test_no_unknown_producer_when_mapped() {
+        use crate::models::{AppIdentity, AppMapping, MappingPatterns};
+
+        let mut snapshot = make_snapshot();
+        snapshot.topic_rates.insert(
+            "orders".to_string(),
+            TopicRates {
+                messages_in_per_sec: 500.0,
+                bytes_in_per_sec: 0.0,
+                bytes_out_per_sec: 0.0,
+            },
+        );
+
+        let mappings = AppMappingConfig {
+            mappings: vec![AppMapping {
+                patterns: MappingPatterns {
+                    client_id: Some("order-svc-*".to_string()),
+                    group_id: None,
+                    principal: None,
+                },
+                application: AppIdentity {
+                    name: "Order Service".to_string(),
+                    team: None,
+                    color: None,
+                    produce_topics: vec!["orders".to_string()],
+                },
+            }],
+        };
+
+        let graph = build_topology(&snapshot, &mappings);
+
+        let unknown = graph
+            .nodes
+            .iter()
+            .any(|n| n.id.contains("_unknown-producer-orders"));
+        assert!(!unknown, "should NOT create unknown producer when mapped");
+    }
+
+    #[test]
+    fn test_no_unknown_producer_when_zero_rate() {
+        // "payments" exists but has no topic_rates entry → no activity
+        let snapshot = make_snapshot();
+        let mappings = AppMappingConfig::default();
+        let graph = build_topology(&snapshot, &mappings);
+
+        let unknown = graph
+            .nodes
+            .iter()
+            .any(|n| n.id.contains("_unknown-producer-payments"));
+        assert!(!unknown, "should NOT create unknown producer for inactive topic");
+    }
+
+    #[test]
+    fn test_multiple_orphan_topics_separate_nodes() {
+        let mut snapshot = make_snapshot();
+        snapshot.topic_rates.insert(
+            "orders".to_string(),
+            TopicRates {
+                messages_in_per_sec: 100.0,
+                bytes_in_per_sec: 0.0,
+                bytes_out_per_sec: 0.0,
+            },
+        );
+        snapshot.topic_rates.insert(
+            "payments".to_string(),
+            TopicRates {
+                messages_in_per_sec: 50.0,
+                bytes_in_per_sec: 0.0,
+                bytes_out_per_sec: 0.0,
+            },
+        );
+
+        // No produce mappings — both consumers resolve from group, but neither has produce_topics
+        let mappings = AppMappingConfig::default();
+        let graph = build_topology(&snapshot, &mappings);
+
+        // "orders" has a consumer (order-consumer-group) but no mapped producer → orphan
+        // "payments" has no consumer and no mapped producer → orphan
+        let unknown_nodes: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter(|n| n.metadata.auto_detected)
+            .collect();
+        assert!(
+            unknown_nodes.len() >= 1,
+            "should create at least one unknown producer (payments); got {}",
+            unknown_nodes.len()
+        );
+        assert!(
+            unknown_nodes.iter().any(|n| n.label == "Unknown (payments)"),
+            "should have unknown producer for payments"
+        );
+    }
+
+    #[test]
+    fn test_orphan_producer_gets_rate() {
+        let mut snapshot = make_snapshot();
+        snapshot.topic_rates.insert(
+            "payments".to_string(),
+            TopicRates {
+                messages_in_per_sec: 300.0,
+                bytes_in_per_sec: 0.0,
+                bytes_out_per_sec: 0.0,
+            },
+        );
+        let mappings = AppMappingConfig::default();
+        let graph = build_topology(&snapshot, &mappings);
+
+        let edge = graph
+            .edges
+            .iter()
+            .find(|e| {
+                e.source == "app:_unknown-producer-payments"
+                    && e.direction == FlowDirection::Produce
+            })
+            .expect("should have produce edge from unknown producer");
+        assert_eq!(
+            edge.metrics.messages_per_sec, 300.0,
+            "unknown producer edge should carry full topic rate"
         );
     }
 }
