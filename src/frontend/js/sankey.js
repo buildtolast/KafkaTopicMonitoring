@@ -68,6 +68,7 @@ var Sankey = (function() {
   function renderSankey(topology) {
     var container = document.querySelector('.sankey-view');
     if (!container) return;
+    var savedScrollTop = container.scrollTop;
     container.innerHTML = '';
 
     // ── Zoom controls (always shown) ──
@@ -696,6 +697,12 @@ var Sankey = (function() {
       });
       container.appendChild(focusBar);
     }
+
+    // Restore scroll position after re-render (wait for browser layout)
+    requestAnimationFrame(function() {
+      var maxScroll = container.scrollHeight - container.clientHeight;
+      container.scrollTop = Math.min(savedScrollTop, Math.max(0, maxScroll));
+    });
   }
 
   function resolveEdgeTopic(edge, nodes) {

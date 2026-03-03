@@ -5,6 +5,7 @@ var Dashboard = (function() {
   function renderDashboard(topology) {
     var container = document.querySelector('.dashboard-view');
     if (!container) return;
+    var savedScrollTop = container.scrollTop;
     container.innerHTML = '';
 
     var nodes = topology.nodes || [];
@@ -94,6 +95,12 @@ var Dashboard = (function() {
       topicGrid.appendChild(renderTopicCard(topic, edges, maxTopicRate));
     });
     container.appendChild(topicGrid);
+
+    // Restore scroll position after re-render (wait for browser layout)
+    requestAnimationFrame(function() {
+      var maxScroll = container.scrollHeight - container.clientHeight;
+      container.scrollTop = Math.min(savedScrollTop, Math.max(0, maxScroll));
+    });
   }
 
   function summaryCard(label, value, unit, sub, trend, valueColor) {

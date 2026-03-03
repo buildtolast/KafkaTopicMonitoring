@@ -29,13 +29,21 @@ pub fn apply_security(config: &mut ClientConfig, security: &SecurityConfig) {
     }
 }
 
-/// Apply reasonable network timeouts for cloud connections.
-fn apply_timeouts(config: &mut ClientConfig) {
+/// Apply reasonable network timeouts to base config (global properties only).
+fn apply_base_timeouts(config: &mut ClientConfig) {
     config
         .set("socket.timeout.ms", "10000")
-        .set("socket.connection.setup.timeout.ms", "5000")
-        .set("request.timeout.ms", "10000")
-        .set("metadata.max.age.ms", "60000");
+        .set("socket.connection.setup.timeout.ms", "5000");
+}
+
+/// Apply consumer-specific settings (group coordination, polling, offsets).
+fn apply_consumer_settings(config: &mut ClientConfig) {
+    config
+        .set("enable.auto.commit", "false")
+        .set("auto.offset.reset", "latest")
+        .set("session.timeout.ms", "10000")
+        .set("heartbeat.interval.ms", "3000")
+        .set("fetch.wait.max.ms", "500");
 }
 
 /// Wrapper around rdkafka AdminClient for Kafka cluster discovery.
@@ -63,6 +71,7 @@ impl KafkaCollector {
     ///
     /// Used for runtime broker changes via the API.
     pub fn new_from_security(brokers: &str, security: &SecurityConfig) -> Result<Self> {
+        // Base config: connection + authentication only (no consumer/producer properties)
         let mut client_config = ClientConfig::new();
         client_config
             .set("bootstrap.servers", brokers)
@@ -74,13 +83,13 @@ impl KafkaCollector {
         }
 
         apply_security(&mut client_config, security);
-        apply_timeouts(&mut client_config);
+        apply_base_timeouts(&mut client_config);
 
         // Create a consumer for metadata queries (not for committed offsets — those
         // need a per-group consumer so we get the correct group's offsets).
         let mut consumer_config = client_config.clone();
         consumer_config.set("group.id", "kfw-collector-internal");
-        consumer_config.set("enable.auto.commit", "false");
+        apply_consumer_settings(&mut consumer_config);
         let consumer: BaseConsumer = consumer_config.create()?;
 
         Ok(Self {
@@ -320,8 +329,8 @@ impl KafkaCollector {
         // committed_offsets() queries the correct consumer group.
         let mut group_config = self.base_client_config.clone();
         group_config.set("group.id", group_id);
-        group_config.set("enable.auto.commit", "false");
         group_config.set("client.id", &format!("kfw-lag-{}", group_id));
+        apply_consumer_settings(&mut group_config);
 
         let group_consumer: BaseConsumer = match group_config.create() {
             Ok(c) => c,
