@@ -4,6 +4,8 @@ var WS = (function() {
   var reconnectDelay = 1000;
   var maxDelay = 30000;
   var reconnectTimer = null;
+  var wasConnected = false;
+  var reconnectAttempts = 0;
 
   function connect() {
     var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -12,14 +14,20 @@ var WS = (function() {
     try {
       ws = new WebSocket(url);
     } catch(e) {
-      console.error('WebSocket creation failed:', e);
+      if (reconnectAttempts === 0) console.error('WebSocket creation failed:', e);
       scheduleReconnect();
       return;
     }
 
     ws.onopen = function() {
-      console.log('WebSocket connected');
+      if (wasConnected || reconnectAttempts > 0) {
+        console.log('WebSocket reconnected after ' + reconnectAttempts + ' attempts');
+      } else {
+        console.log('WebSocket connected');
+      }
       reconnectDelay = 1000;
+      reconnectAttempts = 0;
+      wasConnected = true;
       State.setConnected(true);
     };
 
@@ -33,13 +41,15 @@ var WS = (function() {
     };
 
     ws.onclose = function(evt) {
-      console.log('WebSocket closed:', evt.code, evt.reason);
+      if (reconnectAttempts === 0) {
+        console.log('WebSocket disconnected, retrying every ' + Math.round(reconnectDelay / 1000) + 's…');
+      }
       State.setConnected(false);
       scheduleReconnect();
     };
 
-    ws.onerror = function(err) {
-      console.error('WebSocket error:', err);
+    ws.onerror = function() {
+      // Suppress — onclose will handle reconnect
     };
   }
 
@@ -111,7 +121,7 @@ var WS = (function() {
 
   function scheduleReconnect() {
     if (reconnectTimer) return;
-    console.log('Reconnecting in ' + reconnectDelay + 'ms...');
+    reconnectAttempts++;
     reconnectTimer = setTimeout(function() {
       reconnectTimer = null;
       reconnectDelay = Math.min(reconnectDelay * 2, maxDelay);

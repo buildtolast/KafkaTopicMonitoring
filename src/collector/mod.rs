@@ -77,9 +77,18 @@ pub async fn run_collector(
     let app_mappings = load_app_mappings(&config.app_mapping_file);
 
     let mut interval = time::interval(Duration::from_secs(config.poll_interval_secs));
+    let retry_delay = Duration::from_secs(10);
+    let mut consecutive_failures: u32 = 0;
 
     loop {
         interval.tick().await;
+
+        // After a failure, wait 10s before retrying instead of spamming every tick
+        if consecutive_failures > 0 {
+            debug!("Broker unavailable, waiting {}s before retry", retry_delay.as_secs());
+            time::sleep(retry_delay).await;
+        }
+
         debug!("Collector tick");
 
         // Check if broker config changed — recreate collector if so
@@ -92,10 +101,14 @@ pub async fn run_collector(
                 Ok(new_collector) => {
                     kafka_collector = new_collector;
                     current_gen = latest_gen;
+                    consecutive_failures = 0;
                     info!(brokers = %new_brokers, "Collector reconnected to new broker");
                 }
                 Err(e) => {
-                    warn!("Failed to recreate collector: {} (will retry next tick)", e);
+                    consecutive_failures += 1;
+                    if consecutive_failures == 1 {
+                        warn!("Failed to recreate collector: {} (retrying every {}s)", e, retry_delay.as_secs());
+                    }
                     continue;
                 }
             }
@@ -107,6 +120,10 @@ pub async fn run_collector(
         // Collect Kafka cluster state + watermark-based topic rates
         let kafka_snapshot = match kafka_collector.collect_filtered(&filter).await {
             Ok(snapshot) => {
+                if consecutive_failures > 0 {
+                    info!("Kafka connection restored after {} failed attempts", consecutive_failures);
+                }
+                consecutive_failures = 0;
                 debug!(
                     "Kafka snapshot: {} topics, {} consumer groups, {} topic rates",
                     snapshot.topics.len(),
@@ -116,7 +133,10 @@ pub async fn run_collector(
                 snapshot
             }
             Err(e) => {
-                warn!("Kafka collection failed: {} (will retry next tick)", e);
+                consecutive_failures += 1;
+                if consecutive_failures == 1 {
+                    warn!("Kafka collection failed: {} (retrying every {}s)", e, retry_delay.as_secs());
+                }
                 continue;
             }
         };
