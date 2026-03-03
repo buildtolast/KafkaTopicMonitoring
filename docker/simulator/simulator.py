@@ -3,19 +3,34 @@
 KafkaWorkflow Traffic Simulator
 
 Generates realistic Kafka producer/consumer traffic across multiple topics
-to exercise the KFW dashboard. Simulates 5 applications with varying rates
-and intentional consumer lag.
+to exercise the KFW dashboard. Simulates 13 applications with varying rates
+and intentional consumer lag across 20 topics.
 
-Topology:
-  order-service      →  orders (~500/s), order-events (~300/s)
-  payment-service    →  payments (~200/s)
-  inventory-service  →  inventory-updates (~150/s)
-  notification-svc   →  notifications (~80/s)
+Topology (20 topics, 13 apps):
+  order-service        →  orders (~500/s), order-events (~300/s)
+  payment-service      →  payments (~200/s)
+  inventory-service    →  inventory-updates (~150/s)
+  notification-svc     →  notifications (~80/s)
+  user-service         →  user-events (~250/s)
+  shipping-service     →  shipping-updates (~120/s), returns (~40/s)
+  cart-service         →  cart-events (~350/s)
+  search-service       →  search-index (~180/s)
+  fraud-detection      →  fraud-checks (~90/s)
+  loyalty-service      →  loyalty-points (~60/s)
+  recommendation-svc   →  recommendations (~100/s)
+  audit-service        →  audit-log (~200/s)
+  platform-metrics     →  metrics-stream (~300/s)
 
-  payment-processor  ←  orders (fast)
-  inventory-manager  ←  orders, order-events (medium, some lag)
-  analytics-engine   ←  orders, payments, inventory-updates (slow, builds lag)
-  notification-sender←  order-events, notifications (fast)
+  payment-processor    ←  orders (fast)
+  inventory-manager    ←  orders, order-events (medium, some lag)
+  analytics-engine     ←  orders, payments, inventory-updates, user-events, metrics-stream (slow, builds lag)
+  notification-sender  ←  order-events, notifications, shipping-updates
+  shipping-processor   ←  orders, returns, cart-events (medium)
+  fraud-analyzer       ←  payments, cart-events, user-events (medium lag)
+  search-indexer       ←  inventory-updates, pricing-updates, reviews (fast)
+  loyalty-processor    ←  orders, payments, loyalty-points (medium)
+  recommendation-eng   ←  user-events, cart-events, reviews, search-index (slow, builds lag)
+  audit-collector      ←  orders, payments, user-events, audit-log, fraud-checks (fast)
 """
 
 import json
@@ -40,79 +55,142 @@ RATE_JITTER = float(os.environ.get("RATE_JITTER", "0.15"))  # ±15% rate variati
 shutdown = threading.Event()
 
 
-# ─── Topic definitions ───────────────────────────────────────────────────────
+# ─── Topic definitions (20 topics) ──────────────────────────────────────────
 
 TOPICS = {
-    "orders":            {"partitions": 6, "replication": 1},
-    "payments":          {"partitions": 4, "replication": 1},
-    "inventory-updates": {"partitions": 4, "replication": 1},
-    "order-events":      {"partitions": 6, "replication": 1},
-    "notifications":     {"partitions": 3, "replication": 1},
+    # Commerce core
+    "orders":              {"partitions": 6, "replication": 1},
+    "payments":            {"partitions": 4, "replication": 1},
+    "order-events":        {"partitions": 6, "replication": 1},
+    "cart-events":         {"partitions": 4, "replication": 1},
+    "returns":             {"partitions": 3, "replication": 1},
+    # Inventory & catalog
+    "inventory-updates":   {"partitions": 4, "replication": 1},
+    "pricing-updates":     {"partitions": 3, "replication": 1},
+    "warehouse-events":    {"partitions": 3, "replication": 1},
+    # User & engagement
+    "user-events":         {"partitions": 6, "replication": 1},
+    "notifications":       {"partitions": 3, "replication": 1},
+    "reviews":             {"partitions": 3, "replication": 1},
+    "loyalty-points":      {"partitions": 3, "replication": 1},
+    # Fulfillment
+    "shipping-updates":    {"partitions": 4, "replication": 1},
+    # Intelligence
+    "search-index":        {"partitions": 4, "replication": 1},
+    "recommendations":     {"partitions": 3, "replication": 1},
+    "fraud-checks":        {"partitions": 3, "replication": 1},
+    # Platform
+    "audit-log":           {"partitions": 4, "replication": 1},
+    "metrics-stream":      {"partitions": 6, "replication": 1},
+    "email-outbox":        {"partitions": 3, "replication": 1},
+    "customer-support":    {"partitions": 3, "replication": 1},
 }
 
 
-# ─── Producer definitions ────────────────────────────────────────────────────
+# ─── Producer definitions (20 streams across 13 apps) ──────────────────────
 
 PRODUCERS = [
-    {
-        "client_id": "order-svc-001",
-        "topic": "orders",
-        "base_rate": 500,       # msg/s
-        "msg_size": 256,
-    },
-    {
-        "client_id": "order-svc-001",
-        "topic": "order-events",
-        "base_rate": 300,
-        "msg_size": 180,
-    },
-    {
-        "client_id": "payment-svc-001",
-        "topic": "payments",
-        "base_rate": 200,
-        "msg_size": 320,
-    },
-    {
-        "client_id": "inventory-svc-001",
-        "topic": "inventory-updates",
-        "base_rate": 150,
-        "msg_size": 200,
-    },
-    {
-        "client_id": "notification-svc-001",
-        "topic": "notifications",
-        "base_rate": 80,
-        "msg_size": 140,
-    },
+    # order-service → orders, order-events
+    {"client_id": "order-svc-001",        "topic": "orders",            "base_rate": 500, "msg_size": 256},
+    {"client_id": "order-svc-001",        "topic": "order-events",      "base_rate": 300, "msg_size": 180},
+    # payment-service → payments
+    {"client_id": "payment-svc-001",      "topic": "payments",          "base_rate": 200, "msg_size": 320},
+    # inventory-service → inventory-updates, pricing-updates, warehouse-events
+    {"client_id": "inventory-svc-001",    "topic": "inventory-updates", "base_rate": 150, "msg_size": 200},
+    {"client_id": "inventory-svc-001",    "topic": "pricing-updates",   "base_rate": 70,  "msg_size": 140},
+    {"client_id": "inventory-svc-001",    "topic": "warehouse-events",  "base_rate": 45,  "msg_size": 160},
+    # notification-svc → notifications, email-outbox
+    {"client_id": "notification-svc-001", "topic": "notifications",     "base_rate": 80,  "msg_size": 140},
+    {"client_id": "notification-svc-001", "topic": "email-outbox",      "base_rate": 55,  "msg_size": 280},
+    # user-service → user-events, reviews
+    {"client_id": "user-svc-001",         "topic": "user-events",       "base_rate": 250, "msg_size": 200},
+    {"client_id": "user-svc-001",         "topic": "reviews",           "base_rate": 35,  "msg_size": 350},
+    # shipping-service → shipping-updates, returns
+    {"client_id": "shipping-svc-001",     "topic": "shipping-updates",  "base_rate": 120, "msg_size": 220},
+    {"client_id": "shipping-svc-001",     "topic": "returns",           "base_rate": 40,  "msg_size": 250},
+    # cart-service → cart-events
+    {"client_id": "cart-svc-001",         "topic": "cart-events",       "base_rate": 350, "msg_size": 180},
+    # search-service → search-index
+    {"client_id": "search-svc-001",       "topic": "search-index",      "base_rate": 180, "msg_size": 160},
+    # fraud-detection → fraud-checks
+    {"client_id": "fraud-svc-001",        "topic": "fraud-checks",      "base_rate": 90,  "msg_size": 240},
+    # loyalty-service → loyalty-points
+    {"client_id": "loyalty-svc-001",      "topic": "loyalty-points",    "base_rate": 60,  "msg_size": 150},
+    # recommendation-svc → recommendations
+    {"client_id": "recommend-svc-001",    "topic": "recommendations",   "base_rate": 100, "msg_size": 300},
+    # audit-service → audit-log
+    {"client_id": "audit-svc-001",        "topic": "audit-log",         "base_rate": 200, "msg_size": 180},
+    # platform-metrics → metrics-stream, customer-support
+    {"client_id": "platform-svc-001",     "topic": "metrics-stream",    "base_rate": 300, "msg_size": 120},
+    {"client_id": "platform-svc-001",     "topic": "customer-support",  "base_rate": 25,  "msg_size": 400},
 ]
 
 
-# ─── Consumer definitions ────────────────────────────────────────────────────
+# ─── Consumer definitions (10 groups with varying speeds) ──────────────────
 
 CONSUMERS = [
+    # Fast consumers (keep up perfectly)
     {
         "group_id": "payment-processor-group",
         "client_id": "payment-svc-consumer-001",
         "topics": ["orders"],
-        "speed": 1.0,           # 1.0 = keeps up perfectly
-    },
-    {
-        "group_id": "inventory-manager-group",
-        "client_id": "inventory-svc-consumer-001",
-        "topics": ["orders", "order-events"],
-        "speed": 0.85,          # slightly behind → moderate lag
-    },
-    {
-        "group_id": "analytics-engine-group",
-        "client_id": "analytics-consumer-001",
-        "topics": ["orders", "payments", "inventory-updates"],
-        "speed": 0.55,          # significantly behind → visible lag
+        "speed": 1.0,
     },
     {
         "group_id": "notification-sender-group",
         "client_id": "notification-svc-consumer-001",
-        "topics": ["order-events", "notifications"],
-        "speed": 1.0,           # keeps up
+        "topics": ["order-events", "notifications", "shipping-updates"],
+        "speed": 1.0,
+    },
+    {
+        "group_id": "search-indexer-group",
+        "client_id": "search-svc-consumer-001",
+        "topics": ["inventory-updates", "pricing-updates", "reviews"],
+        "speed": 1.0,
+    },
+    {
+        "group_id": "audit-collector-group",
+        "client_id": "audit-svc-consumer-001",
+        "topics": ["orders", "payments", "user-events", "audit-log", "fraud-checks"],
+        "speed": 1.0,
+    },
+    # Medium consumers (slight lag)
+    {
+        "group_id": "inventory-manager-group",
+        "client_id": "inventory-svc-consumer-001",
+        "topics": ["orders", "order-events"],
+        "speed": 0.85,
+    },
+    {
+        "group_id": "shipping-processor-group",
+        "client_id": "shipping-svc-consumer-001",
+        "topics": ["orders", "returns", "cart-events"],
+        "speed": 0.80,
+    },
+    {
+        "group_id": "fraud-analyzer-group",
+        "client_id": "fraud-svc-consumer-001",
+        "topics": ["payments", "cart-events", "user-events"],
+        "speed": 0.75,
+    },
+    {
+        "group_id": "loyalty-processor-group",
+        "client_id": "loyalty-svc-consumer-001",
+        "topics": ["orders", "payments", "loyalty-points"],
+        "speed": 0.82,
+    },
+    # Slow consumers (build significant lag)
+    {
+        "group_id": "analytics-engine-group",
+        "client_id": "analytics-consumer-001",
+        "topics": ["orders", "payments", "inventory-updates", "user-events", "metrics-stream"],
+        "speed": 0.55,
+    },
+    {
+        "group_id": "recommendation-engine-group",
+        "client_id": "recommend-svc-consumer-001",
+        "topics": ["user-events", "cart-events", "reviews", "search-index"],
+        "speed": 0.50,
     },
 ]
 
@@ -333,6 +411,7 @@ def main():
 
     log("=" * 60)
     log("KafkaWorkflow Traffic Simulator")
+    log(f"  {len(TOPICS)} topics, {len(PRODUCERS)} producer streams, {len(CONSUMERS)} consumer groups")
     log("=" * 60)
 
     # Wait for Kafka and create topics
@@ -342,9 +421,6 @@ def main():
     threads = []
 
     # Start producer threads
-    # Group producers by client_id to share a single Producer instance
-    # Actually, for JMX visibility, separate threads with the same client.id
-    # will still register on the broker as the same client.id in metrics
     for cfg in PRODUCERS:
         t = threading.Thread(
             target=producer_thread,
@@ -354,7 +430,7 @@ def main():
         )
         threads.append(t)
         t.start()
-        time.sleep(0.5)  # stagger starts
+        time.sleep(0.3)  # stagger starts (shorter delay for more producers)
 
     # Brief pause before consumers start (let some messages accumulate)
     log("Waiting 5s before starting consumers (building initial backlog)...")
@@ -370,13 +446,13 @@ def main():
         )
         threads.append(t)
         t.start()
-        time.sleep(0.5)  # stagger starts
+        time.sleep(0.3)  # stagger starts
 
     log("")
     log("All producers and consumers running.")
     log(f"  Producers: {len(PRODUCERS)} streams across {len(set(p['client_id'] for p in PRODUCERS))} apps")
     log(f"  Consumers: {len(CONSUMERS)} groups")
-    log(f"  Topics: {', '.join(TOPICS.keys())}")
+    log(f"  Topics: {len(TOPICS)} ({', '.join(TOPICS.keys())})")
     log("")
     log("Dashboard should show topology within ~10 seconds.")
     log("Press Ctrl+C to stop.")

@@ -9,7 +9,7 @@
 #   3. Fall back to raw client.id
 #
 # produce_topics: declares which topics the app writes to. Required for building
-# producer → topic edges (Kafka JMX doesn't expose per-client per-topic produce rates).
+# producer → topic edges (watermarks only track per-topic rates, not per-client).
 
 mappings:
   # ── Order Service ──
@@ -56,7 +56,7 @@ mappings:
         - payments
 
   # ── Inventory Service ──
-  # Produces: inventory-updates
+  # Produces: inventory-updates, pricing-updates, warehouse-events
   # Consumes: orders, order-events
   - patterns:
       client_id: "inventory-svc-*"
@@ -66,6 +66,8 @@ mappings:
       color: "#10B981"
       produce_topics:
         - inventory-updates
+        - pricing-updates
+        - warehouse-events
 
   - patterns:
       group_id: "inventory-manager-*"
@@ -75,10 +77,12 @@ mappings:
       color: "#10B981"
       produce_topics:
         - inventory-updates
+        - pricing-updates
+        - warehouse-events
 
   # ── Notification Service ──
-  # Produces: notifications
-  # Consumes: order-events, notifications
+  # Produces: notifications, email-outbox
+  # Consumes: order-events, notifications, shipping-updates
   - patterns:
       client_id: "notification-svc-*"
     application:
@@ -87,6 +91,7 @@ mappings:
       color: "#F59E0B"
       produce_topics:
         - notifications
+        - email-outbox
 
   - patterns:
       group_id: "notification-sender-*"
@@ -96,9 +101,173 @@ mappings:
       color: "#F59E0B"
       produce_topics:
         - notifications
+        - email-outbox
+
+  # ── User Service ──
+  # Produces: user-events, reviews
+  - patterns:
+      client_id: "user-svc-*"
+    application:
+      name: "User Service"
+      team: "identity"
+      color: "#06B6D4"
+      produce_topics:
+        - user-events
+        - reviews
+
+  # ── Shipping Service ──
+  # Produces: shipping-updates, returns
+  # Consumes: orders, returns, cart-events
+  - patterns:
+      client_id: "shipping-svc-*"
+    application:
+      name: "Shipping Service"
+      team: "fulfillment"
+      color: "#F97316"
+      produce_topics:
+        - shipping-updates
+        - returns
+
+  - patterns:
+      group_id: "shipping-processor-*"
+    application:
+      name: "Shipping Service"
+      team: "fulfillment"
+      color: "#F97316"
+      produce_topics:
+        - shipping-updates
+        - returns
+
+  # ── Cart Service ──
+  # Produces: cart-events
+  - patterns:
+      client_id: "cart-svc-*"
+    application:
+      name: "Cart Service"
+      team: "commerce"
+      color: "#EF4444"
+      produce_topics:
+        - cart-events
+
+  # ── Search Service ──
+  # Produces: search-index
+  # Consumes: inventory-updates, pricing-updates, reviews
+  - patterns:
+      client_id: "search-svc-*"
+    application:
+      name: "Search Service"
+      team: "discovery"
+      color: "#14B8A6"
+      produce_topics:
+        - search-index
+
+  - patterns:
+      group_id: "search-indexer-*"
+    application:
+      name: "Search Service"
+      team: "discovery"
+      color: "#14B8A6"
+      produce_topics:
+        - search-index
+
+  # ── Fraud Detection ──
+  # Produces: fraud-checks
+  # Consumes: payments, cart-events, user-events
+  - patterns:
+      client_id: "fraud-svc-*"
+    application:
+      name: "Fraud Detection"
+      team: "security"
+      color: "#DC2626"
+      produce_topics:
+        - fraud-checks
+
+  - patterns:
+      group_id: "fraud-analyzer-*"
+    application:
+      name: "Fraud Detection"
+      team: "security"
+      color: "#DC2626"
+      produce_topics:
+        - fraud-checks
+
+  # ── Loyalty Service ──
+  # Produces: loyalty-points
+  # Consumes: orders, payments, loyalty-points
+  - patterns:
+      client_id: "loyalty-svc-*"
+    application:
+      name: "Loyalty Service"
+      team: "engagement"
+      color: "#A855F7"
+      produce_topics:
+        - loyalty-points
+
+  - patterns:
+      group_id: "loyalty-processor-*"
+    application:
+      name: "Loyalty Service"
+      team: "engagement"
+      color: "#A855F7"
+      produce_topics:
+        - loyalty-points
+
+  # ── Recommendation Engine ──
+  # Produces: recommendations
+  # Consumes: user-events, cart-events, reviews, search-index
+  - patterns:
+      client_id: "recommend-svc-*"
+    application:
+      name: "Recommendation Engine"
+      team: "ml"
+      color: "#D946EF"
+      produce_topics:
+        - recommendations
+
+  - patterns:
+      group_id: "recommendation-engine-*"
+    application:
+      name: "Recommendation Engine"
+      team: "ml"
+      color: "#D946EF"
+      produce_topics:
+        - recommendations
+
+  # ── Audit Service ──
+  # Produces: audit-log
+  # Consumes: orders, payments, user-events, audit-log, fraud-checks
+  - patterns:
+      client_id: "audit-svc-*"
+    application:
+      name: "Audit Service"
+      team: "compliance"
+      color: "#78716C"
+      produce_topics:
+        - audit-log
+
+  - patterns:
+      group_id: "audit-collector-*"
+    application:
+      name: "Audit Service"
+      team: "compliance"
+      color: "#78716C"
+      produce_topics:
+        - audit-log
+
+  # ── Platform Metrics ──
+  # Produces: metrics-stream, customer-support
+  - patterns:
+      client_id: "platform-svc-*"
+    application:
+      name: "Platform Metrics"
+      team: "infrastructure"
+      color: "#64748B"
+      produce_topics:
+        - metrics-stream
+        - customer-support
 
   # ── Analytics Engine ──
-  # Consumes: orders, payments, inventory-updates (slow — builds lag)
+  # Consumes: orders, payments, inventory-updates, user-events, metrics-stream (slow — builds lag)
   - patterns:
       group_id: "analytics-engine-*"
     application:

@@ -9,6 +9,9 @@ var App = (function() {
     // Build the canvas containers (sankey + dashboard)
     buildCanvas();
 
+    // Install resizable panel handle
+    initPanelResize();
+
     // Fetch server config for default layout
     fetchConfig(function(config) {
       var savedView = null;
@@ -174,6 +177,87 @@ var App = (function() {
     if (indicator) {
       indicator.style.color = connected ? '#22c55e' : '#ef4444';
     }
+  }
+
+  /* ── Resizable panel ── */
+  function initPanelResize() {
+    var main = document.getElementById('main');
+    var panel = document.getElementById('panel');
+    if (!main || !panel) return;
+
+    // Restore persisted width
+    var savedW = null;
+    try { savedW = localStorage.getItem('kfw_panel_w'); } catch(e) {}
+    if (savedW) {
+      var w = parseInt(savedW, 10);
+      if (w >= 180 && w <= 500) {
+        panel.style.width = w + 'px';
+      }
+    }
+
+    // Insert resize handle before #panel
+    var handle = document.createElement('div');
+    handle.className = 'panel-resize-handle';
+    main.insertBefore(handle, panel);
+
+    var startX = 0;
+    var startW = 0;
+    var lastClientX = 0;
+    var rafId = null;
+
+    function computeWidth(clientX) {
+      var dx = startX - clientX;
+      return Math.max(180, Math.min(500, startW + dx));
+    }
+
+    function onMouseDown(e) {
+      e.preventDefault();
+      startX = e.clientX;
+      lastClientX = e.clientX;
+      startW = panel.offsetWidth;
+      handle.classList.add('dragging');
+      document.body.classList.add('panel-resizing');
+      document.addEventListener('mousemove', onMouseMove);
+      document.addEventListener('mouseup', onMouseUp);
+    }
+
+    function onMouseMove(e) {
+      lastClientX = e.clientX;
+      if (rafId) return;
+      rafId = requestAnimationFrame(function() {
+        panel.style.width = computeWidth(lastClientX) + 'px';
+        rafId = null;
+      });
+    }
+
+    function onMouseUp(e) {
+      handle.classList.remove('dragging');
+      document.body.classList.remove('panel-resizing');
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+
+      // Apply final width from last known mouse position
+      var finalW = computeWidth(e.clientX);
+      panel.style.width = finalW + 'px';
+
+      // Persist and re-render sankey to pick up new container width
+      try { localStorage.setItem('kfw_panel_w', String(finalW)); } catch(e2) {}
+      if (State.currentView === 'sankey') {
+        Sankey.render(State.topology || { nodes: [], edges: [] });
+      }
+    }
+
+    handle.addEventListener('mousedown', onMouseDown);
+
+    // Double-click handle to reset to default
+    handle.addEventListener('dblclick', function() {
+      panel.style.width = '';
+      try { localStorage.removeItem('kfw_panel_w'); } catch(e) {}
+      if (State.currentView === 'sankey') {
+        Sankey.render(State.topology || { nodes: [], edges: [] });
+      }
+    });
   }
 
   function fetchConfig(callback) {

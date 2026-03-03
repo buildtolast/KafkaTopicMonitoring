@@ -1,5 +1,52 @@
 /* ── Right detail panel ── */
 
+/* ── Resize handle (left edge of panel) ── */
+.panel-resize-handle {
+  width: 8px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 30;
+  transition: background 0.15s;
+}
+.panel-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 36px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  transition: background 0.15s, height 0.15s;
+}
+.panel-resize-handle:hover {
+  background: rgba(167, 139, 250, 0.10);
+}
+.panel-resize-handle:hover::after {
+  background: rgba(167, 139, 250, 0.35);
+  height: 48px;
+}
+.panel-resize-handle.dragging {
+  background: rgba(167, 139, 250, 0.15);
+}
+.panel-resize-handle.dragging::after {
+  background: rgba(167, 139, 250, 0.5);
+  height: 60px;
+}
+
+/* Prevent text selection during resize drag */
+body.panel-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+body.panel-resizing * {
+  cursor: col-resize !important;
+}
+
 .detail-panel {
   padding: 14px 16px;
 }

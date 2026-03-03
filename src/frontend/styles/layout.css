@@ -49,11 +49,14 @@
 
 #panel {
   width: var(--panel-w);
+  min-width: 180px;
+  max-width: 500px;
   flex-shrink: 0;
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
   overflow-y: auto;
   font-size: 11px;
+  transition: none;
 }
 
 /* Hidden state for views */

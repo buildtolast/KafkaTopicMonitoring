@@ -196,9 +196,18 @@ var Sankey = (function() {
       return nodeHeight * portIndices[k] / ((portCounts[k] || 0) + 1);
     }
 
-    // ── Draw flows ──
-    var flowGroup = svgEl('g', {});
-    svg.appendChild(flowGroup);
+    // ── Build connectivity map for hover-highlight ──
+    var connectedNodes = {};  // nodeId → Set of connected nodeIds
+    edges.forEach(function(e) {
+      if (!connectedNodes[e.source]) connectedNodes[e.source] = {};
+      if (!connectedNodes[e.target]) connectedNodes[e.target] = {};
+      connectedNodes[e.source][e.target] = true;
+      connectedNodes[e.target][e.source] = true;
+    });
+
+    // ── Draw flows (each edge wrapped in a group for hover dimming) ──
+    var flowsContainer = svgEl('g', {});
+    svg.appendChild(flowsContainer);
 
     edges.forEach(function(e) {
       var edgeTopic = resolveEdgeTopic(e, nodes);
@@ -220,6 +229,13 @@ var Sankey = (function() {
         x2 = toPos.l;              y2 = toPos.t + getPort(e.target, 'L', toPos.h);
       } else { return; }
 
+      // Wrap each edge in a group for hover-highlight targeting
+      var fg = svgEl('g', {
+        class: 'flow-group',
+        'data-source': e.source,
+        'data-target': e.target
+      });
+
       var w = Math.max(2.5, 1.5 + 3 * Math.log(1 + rate / 200));
       var crit = lag != null && lag > 1000;
       var op = crit ? 0.7 : 0.4;
@@ -230,24 +246,24 @@ var Sankey = (function() {
       var d = 'M' + x1 + ',' + y1 + ' C' + (x1 + pull) + ',' + y1 + ' ' + (x2 - pull) + ',' + y2 + ' ' + x2 + ',' + y2;
 
       // Glow
-      flowGroup.appendChild(svgEl('path', {
+      fg.appendChild(svgEl('path', {
         d: d, fill: 'none', stroke: color,
         'stroke-width': w + 5, 'stroke-opacity': op * 0.2,
         'stroke-linecap': 'round', filter: 'url(#gl)'
       }));
       // Main line
-      flowGroup.appendChild(svgEl('path', {
+      fg.appendChild(svgEl('path', {
         d: d, fill: 'none', stroke: color,
         'stroke-width': w, 'stroke-opacity': op,
         'stroke-linecap': 'round', 'stroke-dasharray': dash,
         class: animClass
       }));
       // Endpoint dots
-      flowGroup.appendChild(svgEl('circle', {
+      fg.appendChild(svgEl('circle', {
         cx: x1, cy: y1, r: Math.min(3.5, w * 0.7),
         fill: color, opacity: Math.min(1, op + 0.35), class: 'endpoint-dot'
       }));
-      flowGroup.appendChild(svgEl('circle', {
+      fg.appendChild(svgEl('circle', {
         cx: x2, cy: y2, r: Math.min(3.5, w * 0.7),
         fill: color, opacity: Math.min(1, op + 0.35), class: 'endpoint-dot'
       }));
@@ -256,12 +272,12 @@ var Sankey = (function() {
       var mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       var rStr = formatRateShort(rate) + '/s';
       var rlw = rStr.length * 6.8 + 14;
-      flowGroup.appendChild(svgEl('rect', {
+      fg.appendChild(svgEl('rect', {
         x: mx - rlw / 2, y: my - 10, width: rlw, height: 20, rx: 10,
         fill: crit ? '#450a0a' : '#0d0d20', opacity: '.93',
         stroke: color, 'stroke-width': '.6', 'stroke-opacity': '.3'
       }));
-      flowGroup.appendChild(svgText(mx, my + 4, rStr, {
+      fg.appendChild(svgText(mx, my + 4, rStr, {
         'text-anchor': 'middle', fill: crit ? '#fca5a5' : color,
         'font-size': '10', 'font-weight': '500'
       }));
@@ -273,26 +289,28 @@ var Sankey = (function() {
         var lx = mx + rlw / 2 + llw / 2 + 5;
         var lc = lagColor(lag);
         var lb = lagBg(lag);
-        flowGroup.appendChild(svgEl('rect', {
+        fg.appendChild(svgEl('rect', {
           x: lx - llw / 2, y: my - 9, width: llw, height: 18, rx: 9, fill: lb
         }));
-        flowGroup.appendChild(svgText(lx, my + 4, ls, {
+        fg.appendChild(svgText(lx, my + 4, ls, {
           'text-anchor': 'middle', fill: lc, 'font-size': '9', 'font-weight': '600'
         }));
       }
 
       // Tiny topic-name label near endpoints
       if (e.direction === 'produce') {
-        flowGroup.appendChild(svgText(x2 - S(8), y2 - S(6), '\u2192 ' + stripPrefix(e.target), {
+        fg.appendChild(svgText(x2 - S(8), y2 - S(6), '\u2192 ' + stripPrefix(e.target), {
           'text-anchor': 'end', fill: color, 'font-size': '8', opacity: '.45',
           class: 'endpoint-label'
         }));
       } else {
-        flowGroup.appendChild(svgText(x2 - S(8), y2 - S(6), stripPrefix(e.source) + ' \u2192', {
+        fg.appendChild(svgText(x2 - S(8), y2 - S(6), stripPrefix(e.source) + ' \u2192', {
           'text-anchor': 'end', fill: color, 'font-size': '8', opacity: '.45',
           class: 'endpoint-label'
         }));
       }
+
+      flowsContainer.appendChild(fg);
     });
 
     // ── Draw producer cards (left column) ──
@@ -536,6 +554,51 @@ var Sankey = (function() {
     // Highlight selected node
     if (State.selectedNode) {
       highlightNode(svg, State.selectedNode);
+    }
+
+    // ── Hover-highlight: dim unrelated nodes and flows ──
+    function applyHover(nodeId) {
+      svg.classList.add('hover-active');
+      // Mark connected nodes
+      var allNodes = svg.querySelectorAll('.sankey-node');
+      for (var ni = 0; ni < allNodes.length; ni++) {
+        var nid = allNodes[ni].getAttribute('data-node-id');
+        if (nid === nodeId || (connectedNodes[nodeId] && connectedNodes[nodeId][nid])) {
+          allNodes[ni].classList.add('hover-connected');
+        } else {
+          allNodes[ni].classList.remove('hover-connected');
+        }
+      }
+      // Mark connected flows
+      var allFlows = svg.querySelectorAll('.flow-group');
+      for (var fi = 0; fi < allFlows.length; fi++) {
+        var src = allFlows[fi].getAttribute('data-source');
+        var tgt = allFlows[fi].getAttribute('data-target');
+        if (src === nodeId || tgt === nodeId) {
+          allFlows[fi].classList.add('hover-connected');
+        } else {
+          allFlows[fi].classList.remove('hover-connected');
+        }
+      }
+    }
+    function clearHover() {
+      svg.classList.remove('hover-active');
+      var items = svg.querySelectorAll('.hover-connected');
+      for (var ci = 0; ci < items.length; ci++) {
+        items[ci].classList.remove('hover-connected');
+      }
+    }
+    // Attach to all node groups
+    var allNodeGroups = svg.querySelectorAll('.sankey-node');
+    for (var hi = 0; hi < allNodeGroups.length; hi++) {
+      (function(g) {
+        g.addEventListener('mouseenter', function() {
+          applyHover(g.getAttribute('data-node-id'));
+        });
+        g.addEventListener('mouseleave', function() {
+          clearHover();
+        });
+      })(allNodeGroups[hi]);
     }
 
     container.appendChild(svg);
