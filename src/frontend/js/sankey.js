@@ -112,7 +112,7 @@ var Sankey = (function() {
     var COL_L = W * 0.15, COL_M = W * 0.50, COL_R = W * 0.85;
     var CW = S(150), CH = S(58);    // app card size
     var TW = S(145), TH = S(62);    // topic node size
-    var H_MIN = S(680);
+    var H_MIN = focusNode ? 0 : S(680);
 
     // Assign topic colors from actual topic list
     var topics = nodes.filter(function(n) { return n.kind === 'topic'; });
@@ -141,14 +141,47 @@ var Sankey = (function() {
     rightApps.sort(byLabel);
     topics.sort(byLabel);
 
-    // Dynamic height
-    function computeH(nL, nT, nR) {
-      var hL = PAD_T + PAD_B + nL * (CH + GAP);
-      var hT = PAD_T + PAD_B + nT * (TH + GAP);
-      var hR = PAD_T + PAD_B + nR * (CH + GAP);
-      return Math.max(H_MIN, hL, hT, hR);
+    // ── Topic connection maps (for vertical topic lists on cards) ──
+    var producedTopicMap = {};
+    var consumedTopicMap = {};
+    edges.forEach(function(e) {
+      if (e.direction === 'produce') {
+        if (!producedTopicMap[e.source]) producedTopicMap[e.source] = [];
+        producedTopicMap[e.source].push(e);
+      }
+      if (e.direction === 'consume') {
+        if (!consumedTopicMap[e.target]) consumedTopicMap[e.target] = [];
+        consumedTopicMap[e.target].push(e);
+      }
+    });
+
+    // ── Per-card heights (dynamic based on topic connections) ──
+    var CARD_TOP = S(44);      // name + rate area
+    var TOPIC_LN = S(13);      // per-topic line height
+
+    function appCardH(topicCount, hasLag) {
+      var h = CARD_TOP + topicCount * TOPIC_LN + S(8);
+      if (hasLag) h += S(18);
+      return Math.max(CH, h);
     }
-    var H = computeH(leftApps.length, topics.length, rightApps.length);
+
+    var leftHeights = leftApps.map(function(app) {
+      return appCardH((producedTopicMap[app.id] || []).length, false);
+    });
+    var rightHeights = rightApps.map(function(app) {
+      return appCardH((consumedTopicMap[app.id] || []).length, computeTotalLag(app) > 0);
+    });
+
+    // Dynamic height — variable card heights
+    function sumH(heights) {
+      var t = 0;
+      for (var i = 0; i < heights.length; i++) t += heights[i] + GAP;
+      return heights.length > 0 ? t - GAP : 0;
+    }
+    var hL = PAD_T + PAD_B + sumH(leftHeights);
+    var hT = PAD_T + PAD_B + topics.length * (TH + GAP);
+    var hR = PAD_T + PAD_B + sumH(rightHeights);
+    var H = Math.max(H_MIN, hL, hT, hR);
 
     // Create SVG
     var svg = svgEl('svg', {
@@ -163,7 +196,7 @@ var Sankey = (function() {
     defs.innerHTML = '<filter id="gl"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
     svg.appendChild(defs);
 
-    // Position nodes
+    // Position nodes — uniform height (for topics)
     function spreadPos(arr, cx, w, h) {
       var usable = H - PAD_T - PAD_B;
       var minSlot = h + GAP;
@@ -175,9 +208,30 @@ var Sankey = (function() {
       });
       return pos;
     }
-    var PP = spreadPos(leftApps, COL_L, CW, CH);
+
+    // Position nodes — variable height (for app cards)
+    function spreadPosVar(arr, cx, w, heights) {
+      var totalH = sumH(heights);
+      var usable = H - PAD_T - PAD_B;
+      var pos = {};
+      var y = PAD_T;
+      var extraGap = 0;
+      if (totalH < usable && arr.length > 1) {
+        extraGap = (usable - totalH) / (arr.length - 1);
+      } else if (totalH < usable && arr.length === 1) {
+        y = PAD_T + (usable - totalH) / 2;
+      }
+      arr.forEach(function(n, i) {
+        var h = heights[i];
+        pos[n.id] = { l: cx - w / 2, t: y, cx: cx, cy: y + h / 2, w: w, h: h };
+        y += h + GAP + extraGap;
+      });
+      return pos;
+    }
+
+    var PP = spreadPosVar(leftApps, COL_L, CW, leftHeights);
     var TP = spreadPos(topics, COL_M, TW, TH);
-    var CP = spreadPos(rightApps, COL_R, CW, CH);
+    var CP = spreadPosVar(rightApps, COL_R, CW, rightHeights);
 
     // Column headers
     [[COL_L, 'PRODUCERS'], [COL_M, 'TOPICS'], [COL_R, 'CONSUMERS']].forEach(function(h) {
@@ -374,24 +428,18 @@ var Sankey = (function() {
         fill: '#52525b', 'font-size': '9', 'font-weight': '400'
       }));
 
-      // Topic color dots
-      var producedEdges = getProducedTopics(app.id);
-      var dx = pos.l + S(12);
-      var maxDx = pos.l + pos.w - S(8);
-      producedEdges.forEach(function(pe) {
-        if (dx > maxDx - S(12)) return;
+      // Topic list (vertical)
+      var pEdges = producedTopicMap[app.id] || [];
+      pEdges.forEach(function(pe, idx) {
         var tc = topicColor(pe.target);
         var tName = stripPrefix(pe.target);
+        var lineY = pos.t + CARD_TOP + idx * TOPIC_LN + TOPIC_LN * 0.5;
         g.appendChild(svgEl('circle', {
-          cx: dx + S(4), cy: pos.t + pos.h - S(8), r: S(4), fill: tc, opacity: '.7'
+          cx: pos.l + S(14), cy: lineY, r: S(3.5), fill: tc, opacity: '.7'
         }));
-        var remainW = maxDx - dx - S(14);
-        if (remainW > S(18)) {
-          g.appendChild(svgText(dx + S(12), pos.t + pos.h - S(5), truncSvg(tName, remainW, 8), {
-            fill: tc, 'font-size': '8', opacity: '.55'
-          }));
-        }
-        dx += Math.min(tName.length * 5 + S(22), remainW + S(14));
+        g.appendChild(svgText(pos.l + S(24), lineY + 3, truncSvg(tName, pos.w - S(32), 8), {
+          fill: tc, 'font-size': '8', opacity: '.6'
+        }));
       });
 
       g.addEventListener('click', function() { State.selectNode(app.id); });
@@ -495,27 +543,21 @@ var Sankey = (function() {
         fill: '#52525b', 'font-size': '9', 'font-weight': '400'
       }));
 
-      // Source topic color dots
-      var consumedEdges = getConsumedTopics(app.id);
-      var dx = pos.l + S(12);
-      var maxDx = pos.l + pos.w - S(8);
-      consumedEdges.forEach(function(ce) {
-        if (dx > maxDx - S(12)) return;
+      // Topic list (vertical)
+      var cEdges = consumedTopicMap[app.id] || [];
+      cEdges.forEach(function(ce, idx) {
         var tc = topicColor(ce.source);
         var cName = stripPrefix(ce.source);
+        var lineY = pos.t + CARD_TOP + idx * TOPIC_LN + TOPIC_LN * 0.5;
         g.appendChild(svgEl('circle', {
-          cx: dx + S(4), cy: pos.t + pos.h - S(8), r: S(4), fill: tc, opacity: '.7'
+          cx: pos.l + S(14), cy: lineY, r: S(3.5), fill: tc, opacity: '.7'
         }));
-        var remainW = maxDx - dx - S(14);
-        if (remainW > S(18)) {
-          g.appendChild(svgText(dx + S(12), pos.t + pos.h - S(5), truncSvg(cName, remainW, 8), {
-            fill: tc, 'font-size': '8', opacity: '.55'
-          }));
-        }
-        dx += Math.min(cName.length * 5 + S(22), remainW + S(14));
+        g.appendChild(svgText(pos.l + S(24), lineY + 3, truncSvg(cName, pos.w - S(32), 8), {
+          fill: tc, 'font-size': '8', opacity: '.6'
+        }));
       });
 
-      // Lag badge on card
+      // Lag badge on card (bottom-right)
       if (totalLag > 0) {
         var ls = lagText(totalLag);
         var llw = ls.length * 6 + 12;
