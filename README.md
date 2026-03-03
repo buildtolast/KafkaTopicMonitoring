@@ -10,6 +10,11 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 - **Zero external dependencies** — discovers topology from Kafka AdminClient metadata; computes throughput rates from watermark diffs (no JMX/Jolokia needed)
 - **Consumer lag tracking** — per-group, per-topic, per-partition lag computation with severity coloring
 - **Application identity resolution** — glob-pattern mapping from `client.id`/`group.id` to human-readable names
+- **Automatic producer detection** — discovers unmapped producers via watermark activity on orphan topics
+- **Sticky producer inventory** — auto-detected producers persist in localStorage across refreshes even when rates drop to zero
+- **User-assigned producer names** — rename auto-detected "Unknown" producers from the detail panel; names survive page reloads
+- **Related producers view** — selecting a consumer shows all producers feeding into its topics in the detail panel
+- **Flicker-free live updates** — DocumentFragment double-buffering for atomic DOM swaps (no visible blanking on refresh)
 - **Deterministic layout** — stable node positioning with alphabetical sorting (no shuffling between refreshes)
 - **WebSocket live updates** — real-time topology snapshots pushed to all connected browsers
 - **Startup wizard** — first-launch modal with topology flow logo, broker connection form, and topic selection before the dashboard loads
@@ -132,7 +137,7 @@ Throughput rates are computed from high watermark diffs between successive polls
 ```bash
 # Development
 cargo build
-cargo test          # 78 tests (45 unit + 33 integration)
+cargo test          # 98 tests (64 unit + 34 integration)
 
 # Release
 cargo build --release

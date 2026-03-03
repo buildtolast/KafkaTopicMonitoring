@@ -130,6 +130,29 @@
 ### Test Impact
 - 78 tests pass (45 unit + 33 integration) — up from 69
 
+## Phase 1.5 — Auto-Detection, Sticky Producers & UI Polish (Complete ✓)
+
+### Backend
+- [x] Automatic producer detection: orphan topics with `messages_in_per_sec > 0` but no mapped producer get synthetic "Unknown Producer" nodes
+- [x] `auto_detected: bool` field on `NodeMetadata` with serde skip-serializing-if-false
+- [x] Step 3.5 in topology builder: watermark-based orphan producer discovery
+- [x] Service prefix auto-grouping: extract service names from consumer group IDs
+- [x] Consumer config fix: removed producer-only rdkafka properties from consumer settings
+- [x] 6 new unit tests + 1 integration test for auto-detection
+
+### Frontend
+- [x] Sticky auto-detected producers: localStorage inventory (`kfw_auto_producers`) persists producers across refreshes
+- [x] Re-injection logic: topology merge re-adds missing inventory entries, prunes stale/replaced ones
+- [x] User-assigned producer names: input box on auto-detected producer detail panel, persisted to localStorage (`kfw_producer_names`)
+- [x] Flicker-free rendering: DocumentFragment double-buffering in Sankey + Dashboard views
+- [x] Topic legend panel: standalone HTML panel at bottom-right of canvas (replaced SVG overlay)
+- [x] Related producers section: selecting a consumer shows all producers feeding same topics
+- [x] Auto-detected producer styling: amber/dashed cards, "?" badge, hint text
+- [x] Scroll position preservation across re-renders
+
+### Test Impact
+- 98 tests pass (64 unit + 34 integration) — up from 78
+
 ## Phase 2 — Enhanced Metrics
 
 - [ ] Rolling-window metric storage in SQLite (last N minutes of per-edge rates)
@@ -173,15 +196,16 @@ Mockup HTML files exist for all three views:
 
 ## Testing Plan
 
-### Unit Tests (36 existing)
+### Unit Tests (64 existing)
 - Config validation and credential redaction
 - Error type status codes and conversions
 - Model serialization roundtrips
 - Identity resolution (all fallback levels)
 - Topology graph construction (nodes, edges, lag)
 - Topic watermark rate distribution to edges
+- Auto-detected producer discovery (orphan topics, mapped override, zero-rate skip)
 
-### Integration Tests (33 existing)
+### Integration Tests (34 existing)
 - HTTP server startup and route handling
 - REST API responses (topology, health, config, metrics)
 - WebSocket connection and initial snapshot
@@ -212,3 +236,35 @@ When adding a new feature, check:
 7. `tests/integration_tests.rs` — test new endpoints
 8. `config/app-mappings.yaml` — if identity patterns change
 9. Update docs: README.md, ARCHITECTURE.md, this file
+
+## Later Enhancements (Backlog)
+
+### Producer Detection & Naming
+- [ ] Merge auto-detected producers when user assigns the same name to multiple topics (unify into single app node)
+- [ ] Bulk rename: allow renaming all auto-detected producers from a settings panel
+- [ ] Export/import producer name mappings (JSON download/upload)
+- [ ] Promote user-assigned names to `app-mappings.yaml` entries via API
+- [ ] Detect producer identity from message headers (X-Source-App, X-Producer-ID) via consumer sampling
+- [ ] ACL-based producer discovery (`kafka-acls --list` → extract principal/client patterns)
+
+### UI & Visualization
+- [ ] Drag-to-reorder nodes in Sankey view with localStorage persistence
+- [ ] Mini-map navigation for large topologies
+- [ ] Topology search/filter: type-ahead to highlight matching nodes
+- [ ] Collapse/expand node groups (e.g., group all "order-*" apps)
+- [ ] Edge thickness proportional to throughput rate
+- [ ] Animated flow particles along edges to show data movement direction
+- [ ] Full-screen mode for presentations
+
+### Detail Panel
+- [ ] Per-partition lag breakdown in consumer detail (heatmap with real data)
+- [ ] Consumer group member list with host/client info
+- [ ] Topic configuration display (retention, cleanup policy, compression)
+- [ ] Historical rate chart (last 5/15/30 min) replacing placeholder sparklines
+- [ ] Notes/annotations: user-added notes on any node, persisted to localStorage
+
+### Alerts & Monitoring
+- [ ] Configurable lag threshold alerts (visual + optional Slack webhook)
+- [ ] Throughput anomaly detection (sudden rate drops/spikes)
+- [ ] Consumer group state monitoring (rebalancing, dead, empty)
+- [ ] Topic growth alerts (partition count changes, unexpected new topics)
