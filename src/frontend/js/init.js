@@ -1,8 +1,14 @@
 /* ── Bootstrap ── */
 window.addEventListener('DOMContentLoaded', function() {
-  // Initialize application (builds topbar, canvas, wires events)
-  App.init();
-
-  // Connect WebSocket for live topology data
-  WS.connect();
+  if (Wizard.shouldShow()) {
+    // First launch: show startup wizard, then bootstrap
+    Wizard.show(function() {
+      App.init();
+      WS.connect();
+    });
+  } else {
+    // Returning user: bootstrap directly
+    App.init();
+    WS.connect();
+  }
 });

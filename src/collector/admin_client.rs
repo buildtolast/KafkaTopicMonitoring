@@ -1,4 +1,4 @@
-use crate::config::AppConfig;
+use crate::config::{AppConfig, SecurityConfig};
 use crate::error::{KfwError, Result};
 use crate::models::{
     ConsumerGroupInfo, GroupMember, KafkaSnapshot, TopicInfo, TopicRates,
@@ -9,9 +9,34 @@ use rdkafka::consumer::{BaseConsumer, Consumer};
 use rdkafka::metadata::Metadata;
 use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::Offset;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tracing::{debug, warn};
+
+/// Apply SASL/SSL security settings to an rdkafka ClientConfig.
+pub fn apply_security(config: &mut ClientConfig, security: &SecurityConfig) {
+    if let Some(ref protocol) = security.security_protocol {
+        config.set("security.protocol", protocol);
+    }
+    if let Some(ref mechanism) = security.sasl_mechanism {
+        config.set("sasl.mechanism", mechanism);
+    }
+    if let Some(ref username) = security.sasl_username {
+        config.set("sasl.username", username);
+    }
+    if let Some(ref password) = security.sasl_password {
+        config.set("sasl.password", password);
+    }
+}
+
+/// Apply reasonable network timeouts for cloud connections.
+fn apply_timeouts(config: &mut ClientConfig) {
+    config
+        .set("socket.timeout.ms", "10000")
+        .set("socket.connection.setup.timeout.ms", "5000")
+        .set("request.timeout.ms", "10000")
+        .set("metadata.max.age.ms", "60000");
+}
 
 /// Wrapper around rdkafka AdminClient for Kafka cluster discovery.
 ///
@@ -30,21 +55,26 @@ pub struct KafkaCollector {
 impl KafkaCollector {
     /// Create a new Kafka collector from application config.
     pub fn new(config: &AppConfig) -> Result<Self> {
+        let security = SecurityConfig::from_app_config(config);
+        Self::new_from_security(&config.kafka_bootstrap_servers, &security)
+    }
+
+    /// Create a new Kafka collector from broker address and security config.
+    ///
+    /// Used for runtime broker changes via the API.
+    pub fn new_from_security(brokers: &str, security: &SecurityConfig) -> Result<Self> {
         let mut client_config = ClientConfig::new();
         client_config
-            .set("bootstrap.servers", &config.kafka_bootstrap_servers)
-            .set("security.protocol", &config.kafka_security_protocol)
+            .set("bootstrap.servers", brokers)
             .set("client.id", "kfw-collector");
 
-        if let Some(ref mechanism) = config.kafka_sasl_mechanism {
-            client_config.set("sasl.mechanism", mechanism);
+        // Default to PLAINTEXT if no security protocol specified
+        if security.security_protocol.is_none() {
+            client_config.set("security.protocol", "PLAINTEXT");
         }
-        if let Some(ref username) = config.kafka_username {
-            client_config.set("sasl.username", username);
-        }
-        if let Some(ref password) = config.kafka_password {
-            client_config.set("sasl.password", password);
-        }
+
+        apply_security(&mut client_config, security);
+        apply_timeouts(&mut client_config);
 
         // Create a consumer for metadata queries (not for committed offsets — those
         // need a per-group consumer so we get the correct group's offsets).
@@ -66,8 +96,24 @@ impl KafkaCollector {
     /// Returns topic metadata, consumer group details, computed lag, and
     /// per-topic throughput rates derived from watermark diffs.
     pub async fn collect(&mut self) -> Result<KafkaSnapshot> {
+        self.collect_filtered(&HashSet::new()).await
+    }
+
+    /// Collect a snapshot, optionally filtering to only the specified topics.
+    ///
+    /// If `topic_filter` is empty, all non-internal topics are included.
+    pub async fn collect_filtered(
+        &mut self,
+        topic_filter: &HashSet<String>,
+    ) -> Result<KafkaSnapshot> {
         let metadata = self.fetch_metadata()?;
-        let topics = self.extract_topics(&metadata);
+        let mut topics = self.extract_topics(&metadata);
+
+        // Apply topic filter if non-empty
+        if !topic_filter.is_empty() {
+            topics.retain(|t| topic_filter.contains(&t.name));
+        }
+
         let consumer_groups = self.collect_consumer_groups(&topics).await?;
         let topic_rates = self.compute_topic_rates(&topics);
 
@@ -76,6 +122,21 @@ impl KafkaCollector {
             consumer_groups,
             topic_rates,
         })
+    }
+
+    /// List all available (non-internal) topic names from the cluster.
+    ///
+    /// Used by the topic selection UI to show what's available.
+    pub fn list_available_topics(&self) -> Result<Vec<String>> {
+        let metadata = self.fetch_metadata()?;
+        let mut topics: Vec<String> = metadata
+            .topics()
+            .iter()
+            .filter(|t| !t.name().starts_with("__"))
+            .map(|t| t.name().to_string())
+            .collect();
+        topics.sort();
+        Ok(topics)
     }
 
     /// Fetch full cluster metadata from the broker.

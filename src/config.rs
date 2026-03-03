@@ -1,4 +1,5 @@
 use clap::Parser;
+use serde::{Deserialize, Serialize};
 
 /// KafkaWorkflow — Real-time Kafka topology & throughput visualization dashboard.
 #[derive(Parser, Clone)]
@@ -110,6 +111,69 @@ impl AppConfig {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Security configuration (extractable for runtime broker changes)
+// ---------------------------------------------------------------------------
+
+/// SASL/SSL security configuration for Kafka connections.
+///
+/// Can be derived from `AppConfig` at startup or set at runtime via the
+/// broker configuration API.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    pub security_protocol: Option<String>,
+    pub sasl_mechanism: Option<String>,
+    pub sasl_username: Option<String>,
+    pub sasl_password: Option<String>,
+}
+
+/// Type alias for shared mutable security config.
+pub type SharedSecurityConfig = std::sync::Arc<tokio::sync::RwLock<SecurityConfig>>;
+
+impl SecurityConfig {
+    /// Returns true if any security field is set.
+    pub fn is_configured(&self) -> bool {
+        self.security_protocol.is_some()
+            || self.sasl_mechanism.is_some()
+            || self.sasl_username.is_some()
+            || self.sasl_password.is_some()
+    }
+
+    /// Create a SecurityConfig from the startup AppConfig.
+    pub fn from_app_config(config: &AppConfig) -> Self {
+        let protocol = if config.kafka_security_protocol == "PLAINTEXT" {
+            None
+        } else {
+            Some(config.kafka_security_protocol.clone())
+        };
+        Self {
+            security_protocol: protocol,
+            sasl_mechanism: config.kafka_sasl_mechanism.clone(),
+            sasl_username: config.kafka_username.clone(),
+            sasl_password: config.kafka_password.clone(),
+        }
+    }
+}
+
+/// Validate a broker address string (comma-separated host:port pairs).
+pub fn validate_brokers(brokers: &str) -> Result<(), String> {
+    let trimmed = brokers.trim();
+    if trimmed.is_empty() {
+        return Err("Broker address must not be empty".to_string());
+    }
+    for part in trimmed.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return Err("Empty broker entry in comma-separated list".to_string());
+        }
+        // Must contain a colon for host:port
+        if !part.contains(':') {
+            return Err(format!("Broker '{}' missing port (expected host:port)", part));
+        }
+    }
+    Ok(())
+}
+
 impl std::fmt::Debug for AppConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppConfig")
@@ -201,5 +265,41 @@ mod tests {
         config.kafka_security_protocol = "SASL_PLAINTEXT".to_string();
         config.kafka_sasl_mechanism = None;
         config.validate();
+    }
+
+    #[test]
+    fn test_security_config_from_app_config_plaintext() {
+        let config = test_config();
+        let sec = SecurityConfig::from_app_config(&config);
+        assert!(!sec.is_configured());
+        assert!(sec.security_protocol.is_none());
+    }
+
+    #[test]
+    fn test_security_config_from_app_config_sasl() {
+        let mut config = test_config();
+        config.kafka_security_protocol = "SASL_SSL".to_string();
+        config.kafka_sasl_mechanism = Some("PLAIN".to_string());
+        config.kafka_username = Some("key".to_string());
+        config.kafka_password = Some("secret".to_string());
+        let sec = SecurityConfig::from_app_config(&config);
+        assert!(sec.is_configured());
+        assert_eq!(sec.security_protocol.as_deref(), Some("SASL_SSL"));
+        assert_eq!(sec.sasl_mechanism.as_deref(), Some("PLAIN"));
+    }
+
+    #[test]
+    fn test_validate_brokers_ok() {
+        assert!(validate_brokers("localhost:9092").is_ok());
+        assert!(validate_brokers("broker1:9092,broker2:9093").is_ok());
+        assert!(validate_brokers("pkc-xxx.us-east-1.aws.confluent.cloud:9092").is_ok());
+    }
+
+    #[test]
+    fn test_validate_brokers_errors() {
+        assert!(validate_brokers("").is_err());
+        assert!(validate_brokers("   ").is_err());
+        assert!(validate_brokers("localhost").is_err());
+        assert!(validate_brokers("a:1,,b:2").is_err());
     }
 }

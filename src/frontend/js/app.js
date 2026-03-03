@@ -33,6 +33,11 @@ var App = (function() {
     });
 
     State.on('nodeSelected', function(nodeId) {
+      // Close broker panel if node is selected
+      if (nodeId && BrokerPanel.isVisible()) {
+        BrokerPanel.hide();
+        updateGearIcon(false);
+      }
       Panel.render(nodeId, State.topology);
       // Re-render sankey to apply/remove focus mode
       if (State.currentView === 'sankey') {
@@ -43,6 +48,9 @@ var App = (function() {
     State.on('connectionChanged', function(connected) {
       updateConnectionStatus(connected);
     });
+
+    // Fetch current broker config
+    BrokerPanel.fetchCurrentBroker();
 
     // Show empty panel initially
     Panel.render(null, State.topology);
@@ -89,6 +97,28 @@ var App = (function() {
     live.appendChild(el('div', { className: 'live-dot disconnected', id: 'live-dot' }));
     live.appendChild(document.createTextNode('LIVE'));
     topbar.appendChild(live);
+
+    // Gear icon (broker settings)
+    var gear = el('button', {
+      className: 'topbar-gear',
+      id: 'topbar-gear',
+      title: 'Broker Connection Settings',
+      onClick: function() {
+        BrokerPanel.toggle();
+        updateGearIcon(BrokerPanel.isVisible());
+      }
+    }, '\u2699');
+    topbar.appendChild(gear);
+  }
+
+  function updateGearIcon(active) {
+    var gear = document.getElementById('topbar-gear');
+    if (!gear) return;
+    if (active) {
+      gear.classList.add('active');
+    } else {
+      gear.classList.remove('active');
+    }
   }
 
   function statEl(id, value, label) {

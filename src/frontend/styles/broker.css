@@ -1,0 +1,218 @@
+/* ── Broker connection panel ── */
+
+.broker-panel {
+  padding: 14px 16px;
+  overflow-y: auto;
+  max-height: calc(100vh - var(--topbar-h));
+}
+
+.broker-form {
+  margin-top: 4px;
+}
+
+.broker-input {
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-family: var(--font-family);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  outline: none;
+  margin-bottom: 6px;
+  transition: border-color 0.15s;
+}
+.broker-input:focus {
+  border-color: var(--accent-purple);
+}
+.broker-input::placeholder {
+  color: var(--text-dim);
+}
+
+.broker-select {
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-family: var(--font-family);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  outline: none;
+  margin-bottom: 6px;
+  cursor: pointer;
+  appearance: auto;
+}
+.broker-select:focus {
+  border-color: var(--accent-purple);
+}
+
+.broker-sasl-fields {
+  margin-top: 2px;
+}
+
+.broker-btn-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.broker-connect-btn {
+  flex: 1;
+  padding: 7px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-family);
+  background: var(--accent-purple);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.broker-connect-btn:hover {
+  opacity: 0.85;
+}
+.broker-connect-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.broker-apply-btn {
+  background: var(--role-producer);
+}
+
+.broker-status {
+  font-size: 10px;
+  margin-top: 6px;
+  min-height: 14px;
+  padding: 0 2px;
+}
+.broker-status-success { color: var(--lag-ok); }
+.broker-status-error   { color: var(--lag-crit); }
+.broker-status-info    { color: var(--text-muted); }
+
+.broker-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 12px 0;
+}
+
+/* ── Topic selection ── */
+
+.broker-topics-desc {
+  font-size: 9px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.broker-topic-btn {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 10px;
+  font-weight: 500;
+  font-family: var(--font-family);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.broker-topic-btn:hover {
+  border-color: var(--border-hover);
+  color: var(--text-bright);
+}
+.broker-topic-btn-clear {
+  color: var(--text-muted);
+}
+
+.broker-topic-list {
+  max-height: 280px;
+  overflow-y: auto;
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
+
+.broker-topic-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  font-size: 9px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.broker-topic-link {
+  color: var(--accent-purple);
+  cursor: pointer;
+  text-decoration: none;
+}
+.broker-topic-link:hover {
+  text-decoration: underline;
+}
+
+.broker-topic-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.broker-topic-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.broker-topic-row:hover {
+  background: rgba(167, 139, 250, 0.06);
+}
+
+.broker-topic-cb {
+  accent-color: var(--accent-purple);
+  cursor: pointer;
+}
+
+.broker-topics-loading {
+  padding: 12px 8px;
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* ── Topbar gear icon ── */
+
+.topbar-gear {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 15px;
+  cursor: pointer;
+  transition: all 0.15s;
+  margin-left: 8px;
+  flex-shrink: 0;
+}
+.topbar-gear:hover {
+  border-color: var(--border-hover);
+  color: var(--text-secondary);
+}
+.topbar-gear.active {
+  background: var(--accent-cluster);
+  border-color: var(--accent-purple);
+  color: var(--accent-purple);
+}

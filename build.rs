@@ -25,6 +25,8 @@ fn main() {
         "sankey.css",
         "dashboard.css",
         "panel.css",
+        "broker.css",
+        "wizard.css",
         "legend.css",
     ];
 
@@ -36,6 +38,8 @@ fn main() {
         "sankey.js",
         "dashboard.js",
         "panel.js",
+        "broker.js",
+        "wizard.js",
         "app.js",
         "init.js",
     ];

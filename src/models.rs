@@ -282,6 +282,51 @@ pub struct TopicRates {
     pub bytes_out_per_sec: f64,
 }
 
+// ---------------------------------------------------------------------------
+// Broker connection API types
+// ---------------------------------------------------------------------------
+
+/// POST /api/broker request body.
+#[derive(Debug, Deserialize)]
+pub struct BrokerRequest {
+    pub brokers: String,
+    #[serde(default)]
+    pub security_protocol: Option<String>,
+    #[serde(default)]
+    pub sasl_mechanism: Option<String>,
+    #[serde(default)]
+    pub sasl_username: Option<String>,
+    #[serde(default)]
+    pub sasl_password: Option<String>,
+}
+
+/// GET/POST /api/broker response body.
+#[derive(Debug, Serialize)]
+pub struct BrokerResponse {
+    pub brokers: String,
+    pub auth_configured: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_protocol: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Topic filter API types
+// ---------------------------------------------------------------------------
+
+/// POST /api/topics/filter request body.
+#[derive(Debug, Deserialize)]
+pub struct TopicFilterRequest {
+    pub topics: Vec<String>,
+    pub enabled: bool,
+}
+
+/// GET /api/topics/available response body.
+#[derive(Debug, Serialize)]
+pub struct AvailableTopicsResponse {
+    pub available: Vec<String>,
+    pub tracked: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +421,54 @@ mappings:
         // Empty vecs and None options should be omitted
         assert!(!json.contains("hosts"));
         assert!(!json.contains("partitions"));
+    }
+
+    #[test]
+    fn test_broker_request_deserialize() {
+        let json = r#"{"brokers":"broker:9092","security_protocol":"SASL_SSL","sasl_mechanism":"PLAIN","sasl_username":"key","sasl_password":"secret"}"#;
+        let req: BrokerRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(req.brokers, "broker:9092");
+        assert_eq!(req.security_protocol.as_deref(), Some("SASL_SSL"));
+        assert_eq!(req.sasl_mechanism.as_deref(), Some("PLAIN"));
+    }
+
+    #[test]
+    fn test_broker_request_minimal() {
+        let json = r#"{"brokers":"localhost:9092"}"#;
+        let req: BrokerRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(req.brokers, "localhost:9092");
+        assert!(req.security_protocol.is_none());
+        assert!(req.sasl_mechanism.is_none());
+    }
+
+    #[test]
+    fn test_broker_response_serialize() {
+        let resp = BrokerResponse {
+            brokers: "broker:9092".to_string(),
+            auth_configured: true,
+            security_protocol: Some("SASL_SSL".to_string()),
+        };
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains("\"auth_configured\":true"));
+        assert!(json.contains("SASL_SSL"));
+    }
+
+    #[test]
+    fn test_topic_filter_request_deserialize() {
+        let json = r#"{"topics":["orders","users"],"enabled":true}"#;
+        let req: TopicFilterRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(req.topics, vec!["orders", "users"]);
+        assert!(req.enabled);
+    }
+
+    #[test]
+    fn test_available_topics_response_serialize() {
+        let resp = AvailableTopicsResponse {
+            available: vec!["orders".into(), "users".into()],
+            tracked: vec!["orders".into()],
+        };
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(json.contains("\"available\""));
+        assert!(json.contains("\"tracked\""));
     }
 }

@@ -1,0 +1,328 @@
+/* ── Startup wizard overlay ── */
+
+.wizard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at 50% 40%, #12122e 0%, var(--bg-body) 70%);
+  animation: wizard-fade-in 0.4s ease;
+}
+
+.wizard-card {
+  width: 420px;
+  max-width: 92vw;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 36px 32px 28px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5), 0 0 80px rgba(167, 139, 250, 0.06);
+  animation: wizard-card-in 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ── Logo ── */
+
+.wizard-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 28px;
+}
+
+.wizard-logo svg {
+  width: 88px;
+  height: 88px;
+  filter: drop-shadow(0 0 12px rgba(167, 139, 250, 0.3));
+  margin-bottom: 16px;
+}
+
+.wizard-logo-title {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-bright);
+  letter-spacing: -0.3px;
+}
+.wizard-logo-title span {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.wizard-logo-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+/* ── Step indicator ── */
+
+.wizard-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.wizard-step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+  transition: all 0.3s;
+}
+.wizard-step-dot.active {
+  background: var(--accent-purple);
+  box-shadow: 0 0 6px rgba(167, 139, 250, 0.5);
+}
+.wizard-step-dot.done {
+  background: var(--lag-ok);
+}
+
+.wizard-step-line {
+  width: 32px;
+  height: 2px;
+  background: var(--border);
+  border-radius: 1px;
+  transition: background 0.3s;
+}
+.wizard-step-line.done {
+  background: var(--lag-ok);
+}
+
+/* ── Form fields ── */
+
+.wizard-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 5px;
+  margin-top: 14px;
+}
+.wizard-label:first-of-type {
+  margin-top: 0;
+}
+
+.wizard-input {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-family: var(--font-family);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color 0.15s;
+}
+.wizard-input:focus {
+  border-color: var(--accent-purple);
+}
+.wizard-input::placeholder {
+  color: var(--text-dim);
+}
+
+.wizard-select {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-family: var(--font-family);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  outline: none;
+  cursor: pointer;
+  appearance: auto;
+}
+.wizard-select:focus {
+  border-color: var(--accent-purple);
+}
+
+.wizard-sasl-fields {
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  transition: max-height 0.3s ease, opacity 0.2s ease;
+}
+.wizard-sasl-fields.visible {
+  max-height: 200px;
+  opacity: 1;
+}
+
+/* ── Buttons ── */
+
+.wizard-btn-primary {
+  width: 100%;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-family);
+  background: var(--accent-purple);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  margin-top: 20px;
+  transition: opacity 0.15s;
+}
+.wizard-btn-primary:hover {
+  opacity: 0.85;
+}
+.wizard-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.wizard-btn-secondary {
+  width: 100%;
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-family);
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  margin-top: 8px;
+  transition: all 0.15s;
+}
+.wizard-btn-secondary:hover {
+  border-color: var(--border-hover);
+  color: var(--text-secondary);
+}
+
+/* ── Status messages ── */
+
+.wizard-status {
+  font-size: 11px;
+  margin-top: 10px;
+  min-height: 16px;
+  text-align: center;
+}
+.wizard-status-error {
+  color: var(--lag-crit);
+}
+.wizard-status-info {
+  color: var(--text-muted);
+}
+
+/* ── Step 2: Topic selection ── */
+
+.wizard-connected {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--lag-ok);
+  font-weight: 500;
+  margin-bottom: 16px;
+}
+.wizard-connected-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--lag-ok);
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.wizard-topic-list {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  margin-top: 8px;
+}
+
+.wizard-topic-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  font-size: 10px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.wizard-topic-link {
+  color: var(--accent-purple);
+  cursor: pointer;
+  text-decoration: none;
+}
+.wizard-topic-link:hover {
+  text-decoration: underline;
+}
+
+.wizard-topic-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.wizard-topic-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.wizard-topic-row:hover {
+  background: rgba(167, 139, 250, 0.06);
+}
+
+.wizard-topic-cb {
+  accent-color: var(--accent-purple);
+  cursor: pointer;
+}
+
+.wizard-topics-loading {
+  padding: 16px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.wizard-topics-empty {
+  padding: 16px;
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+/* ── Animations ── */
+
+@keyframes wizard-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes wizard-card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.wizard-overlay.fade-out {
+  animation: wizard-fade-out 0.35s ease forwards;
+}
+
+@keyframes wizard-fade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}

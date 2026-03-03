@@ -59,6 +59,26 @@ var State = (function() {
       state.emit('connectionChanged', state.connected);
     },
 
+    /* ── Broker & topic state ── */
+    brokerConfig: null,
+    availableTopics: [],
+    trackedTopics: [],
+
+    setBrokerConfig: function(config) {
+      state.brokerConfig = config;
+      state.emit('brokerConfigChanged', config);
+    },
+
+    setAvailableTopics: function(topics) {
+      state.availableTopics = topics || [];
+      state.emit('availableTopicsChanged', state.availableTopics);
+    },
+
+    setTrackedTopics: function(topics) {
+      state.trackedTopics = topics || [];
+      state.emit('trackedTopicsChanged', state.trackedTopics);
+    },
+
     /* ── Derived helpers ── */
     getNode: function(id) {
       var nodes = state.topology.nodes;
