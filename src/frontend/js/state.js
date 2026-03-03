@@ -130,6 +130,36 @@ var State = (function() {
 
       if (invChanged) saveProducerInventory(inventory);
 
+      // 5. Merge auto-detected producers that share the same user-assigned name
+      var autoByLabel = {};
+      for (var mi = 0; mi < nodes.length; mi++) {
+        var mn = nodes[mi];
+        if (!(mn.metadata && mn.metadata.auto_detected)) continue;
+        if (!autoByLabel[mn.label]) autoByLabel[mn.label] = [];
+        autoByLabel[mn.label].push(mn);
+      }
+      for (var mergeLabel in autoByLabel) {
+        var group = autoByLabel[mergeLabel];
+        if (group.length < 2) continue;
+        // Keep the first node as canonical; redirect edges from others
+        var keepId = group[0].id;
+        var removeIds = {};
+        for (var gi = 1; gi < group.length; gi++) {
+          removeIds[group[gi].id] = true;
+        }
+        // Redirect edges from removed nodes to the kept node
+        for (var ei2 = 0; ei2 < edges.length; ei2++) {
+          if (removeIds[edges[ei2].source]) {
+            edges[ei2].source = keepId;
+          }
+          if (removeIds[edges[ei2].target]) {
+            edges[ei2].target = keepId;
+          }
+        }
+        // Remove duplicate nodes
+        nodes = nodes.filter(function(n) { return !removeIds[n.id]; });
+      }
+
       state.topology = { nodes: nodes, edges: edges };
       state.lastUpdated = new Date();
       state.emit('topologyChanged', state.topology);
