@@ -271,7 +271,7 @@ var Panel = (function() {
             var rate = (e.metrics && e.metrics.messages_per_sec) || 0;
             var topicName = (e.target || '').replace('topic:', '');
             var label = prodLabel + ' \u2192 ' + topicName;
-            row(w, (isAuto ? '? ' : '\u25cf ') + label, formatRate(rate), { color: prodColor });
+            row(w, (isAuto ? 'P ' : '\u25cf ') + label, formatRate(rate), { color: prodColor });
           });
         });
       }

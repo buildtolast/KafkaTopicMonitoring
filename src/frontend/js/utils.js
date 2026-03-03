@@ -116,7 +116,7 @@ function roleColor(node) {
 
 function roleLabel(node) {
   var meta = node.metadata || {};
-  if (meta.auto_detected) return '?';
+  if (meta.auto_detected) return 'P';
   var produces = false, consumes = false;
   var edges = State.topology.edges;
   for (var i = 0; i < edges.length; i++) {
