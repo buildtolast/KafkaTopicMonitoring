@@ -426,13 +426,13 @@ var Sankey = (function() {
 
       // Role badge
       if (isAutoDetected) {
-        // "?" badge in amber for auto-detected producers
+        // "P" badge in amber for auto-detected producers
         var qW = S(20);
         g.appendChild(svgEl('rect', {
           x: pos.l + pos.w - qW - S(4), y: pos.t + S(5),
           width: qW, height: S(14), rx: S(7), fill: '#451a03'
         }));
-        g.appendChild(svgText(pos.l + pos.w - qW / 2 - S(4), pos.t + S(14), '?', {
+        g.appendChild(svgText(pos.l + pos.w - qW / 2 - S(4), pos.t + S(14), 'P', {
           'text-anchor': 'middle', fill: '#fbbf24', 'font-size': '10', 'font-weight': '700'
         }));
       } else {
