@@ -24,6 +24,7 @@ var App = (function() {
     State.on('topologyChanged', function(topo) {
       rerender(topo);
       updateTopbarStats(topo);
+      updateTopicLegend(topo);
     });
 
     State.on('viewChanged', function(view) {
@@ -137,6 +138,9 @@ var App = (function() {
 
     // Dashboard container
     canvas.appendChild(el('div', { className: 'dashboard-view view-hidden', id: 'dashboard-container' }));
+
+    // Topic legend panel (bottom-right, outside view containers)
+    canvas.appendChild(el('div', { className: 'topic-legend-panel', id: 'topic-legend' }));
   }
 
   function switchView(view) {
@@ -184,6 +188,30 @@ var App = (function() {
     if (appsEl) appsEl.textContent = String(apps.length);
     if (topicsEl) topicsEl.textContent = String(topics.length);
     if (rateEl) rateEl.textContent = formatNumber(Math.round(totalRate));
+  }
+
+  function updateTopicLegend(topology) {
+    var panel = document.getElementById('topic-legend');
+    if (!panel) return;
+    var topics = topology.nodes.filter(function(n) { return n.kind === 'topic'; });
+    if (topics.length === 0) { panel.innerHTML = ''; return; }
+
+    var MAX = 15;
+    var shown = topics.slice(0, MAX);
+    var more = topics.length - MAX;
+
+    var html = '<div class="tl-header">TOPICS</div>';
+    shown.forEach(function(t) {
+      var c = topicColor(t.id);
+      var rate = (t.metadata && t.metadata.messages_in_sec) || 0;
+      html += '<div class="tl-row">'
+        + '<span class="tl-dot" style="background:' + c + '"></span>'
+        + '<span class="tl-name">' + (t.label || t.id.replace('topic:', '')) + '</span>'
+        + '<span class="tl-rate">' + formatRateShort(rate) + '</span>'
+        + '</div>';
+    });
+    if (more > 0) html += '<div class="tl-more">+' + more + ' more</div>';
+    panel.innerHTML = html;
   }
 
   function updateConnectionStatus(connected) {

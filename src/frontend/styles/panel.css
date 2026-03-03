@@ -143,3 +143,68 @@ body.panel-resizing * {
   font-size: 6px;
   font-weight: 700;
 }
+
+/* ── Producer name assignment box ── */
+.panel-name-box {
+  background: rgba(217, 119, 6, 0.08);
+  border: 1px dashed rgba(217, 119, 6, 0.3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 8px 0 4px;
+}
+.pnb-label {
+  font-size: 8px;
+  font-weight: 600;
+  color: #d97706;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 6px;
+}
+.pnb-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.pnb-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+  border-radius: 4px;
+  outline: none;
+}
+.pnb-input:focus {
+  border-color: #d97706;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.2);
+}
+.pnb-input::placeholder {
+  color: var(--text-dim);
+  font-style: italic;
+}
+.pnb-save {
+  padding: 4px 8px;
+  font-size: 9px;
+  font-weight: 600;
+  color: #fff;
+  background: #d97706;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pnb-save:hover { background: #b45309; }
+.pnb-clear {
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1;
+}
+.pnb-clear:hover { color: #ef4444; border-color: rgba(239, 68, 68, 0.3); }

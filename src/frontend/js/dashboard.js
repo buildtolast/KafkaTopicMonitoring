@@ -6,7 +6,6 @@ var Dashboard = (function() {
     var container = document.querySelector('.dashboard-view');
     if (!container) return;
     var savedScrollTop = container.scrollTop;
-    container.innerHTML = '';
 
     var nodes = topology.nodes || [];
     var edges = topology.edges || [];
@@ -14,6 +13,9 @@ var Dashboard = (function() {
       container.innerHTML = '<div style="color:#71717a;text-align:center;margin-top:80px;font-size:13px;">Waiting for topology data...</div>';
       return;
     }
+
+    // Build new content offscreen to avoid flicker
+    var frag = document.createDocumentFragment();
 
     var apps = nodes.filter(function(n) { return n.kind === 'app'; });
     var topics = nodes.filter(function(n) { return n.kind === 'topic'; });
@@ -69,19 +71,19 @@ var Dashboard = (function() {
       'across ' + consumerCount + ' consumer groups',
       null
     ));
-    container.appendChild(summaryRow);
+    frag.appendChild(summaryRow);
 
     // ── Applications ──
-    container.appendChild(el('div', { className: 'section-title' }, 'Applications'));
+    frag.appendChild(el('div', { className: 'section-title' }, 'Applications'));
     var appGrid = el('div', { className: 'app-grid' });
 
     apps.forEach(function(app) {
       appGrid.appendChild(renderAppCard(app, edges, topics));
     });
-    container.appendChild(appGrid);
+    frag.appendChild(appGrid);
 
     // ── Topics ──
-    container.appendChild(el('div', { className: 'section-title' }, 'Topics'));
+    frag.appendChild(el('div', { className: 'section-title' }, 'Topics'));
     var topicGrid = el('div', { className: 'topic-grid' });
 
     // Find max topic rate for bar scaling
@@ -94,7 +96,11 @@ var Dashboard = (function() {
     topics.forEach(function(topic) {
       topicGrid.appendChild(renderTopicCard(topic, edges, maxTopicRate));
     });
-    container.appendChild(topicGrid);
+    frag.appendChild(topicGrid);
+
+    // Atomic swap — single repaint instead of incremental rebuild
+    container.innerHTML = '';
+    container.appendChild(frag);
 
     // Restore scroll position after re-render (wait for browser layout)
     requestAnimationFrame(function() {

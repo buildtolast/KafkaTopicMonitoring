@@ -2,6 +2,28 @@
 var State = (function() {
   var listeners = {};
 
+  /* ── Sticky auto-detected producer inventory (localStorage) ── */
+  var PRODUCER_INVENTORY_KEY = 'kfw_auto_producers';
+  function loadProducerInventory() {
+    try { return JSON.parse(localStorage.getItem(PRODUCER_INVENTORY_KEY)) || {}; }
+    catch(e) { return {}; }
+  }
+  function saveProducerInventory(inv) {
+    try { localStorage.setItem(PRODUCER_INVENTORY_KEY, JSON.stringify(inv)); }
+    catch(e) {}
+  }
+
+  /* ── User-assigned producer names (topic → app name) ── */
+  var PRODUCER_NAMES_KEY = 'kfw_producer_names';
+  function loadProducerNames() {
+    try { return JSON.parse(localStorage.getItem(PRODUCER_NAMES_KEY)) || {}; }
+    catch(e) { return {}; }
+  }
+  function saveProducerNames(names) {
+    try { localStorage.setItem(PRODUCER_NAMES_KEY, JSON.stringify(names)); }
+    catch(e) {}
+  }
+
   var state = {
     topology: { nodes: [], edges: [] },
     selectedNode: null,
@@ -24,10 +46,91 @@ var State = (function() {
 
     /* ── Mutators ── */
     setTopology: function(graph) {
-      state.topology = {
-        nodes: graph.nodes || [],
-        edges: graph.edges || []
-      };
+      var nodes = graph.nodes || [];
+      var edges = graph.edges || [];
+
+      // --- Sticky auto-detected producers ---
+      var inventory = loadProducerInventory();
+      var producerNames = loadProducerNames();
+      var invChanged = false;
+
+      // 1. Save any new auto-detected producers to inventory
+      //    Also apply user-assigned names to auto-detected nodes
+      for (var ni = 0; ni < nodes.length; ni++) {
+        var n = nodes[ni];
+        if (!(n.metadata && n.metadata.auto_detected)) continue;
+        for (var ei = 0; ei < edges.length; ei++) {
+          var e = edges[ei];
+          if (e.source === n.id && e.direction === 'produce') {
+            var topic = e.target.replace('topic:', '');
+            if (!inventory[topic]) {
+              inventory[topic] = { nodeId: n.id, label: n.label, firstSeen: Date.now() };
+            }
+            inventory[topic].lastSeen = Date.now();
+            inventory[topic].lastRate = (e.metrics && e.metrics.messages_per_sec) || 0;
+            invChanged = true;
+            // Apply user-assigned name if present
+            if (producerNames[topic]) {
+              n.label = producerNames[topic];
+              inventory[topic].label = producerNames[topic];
+            }
+          }
+        }
+      }
+
+      // 2. Detect topics that now have a REAL (non-auto-detected) producer
+      var topicsWithRealProducers = {};
+      for (var ri = 0; ri < edges.length; ri++) {
+        if (edges[ri].direction !== 'produce') continue;
+        for (var rn = 0; rn < nodes.length; rn++) {
+          if (nodes[rn].id === edges[ri].source && !(nodes[rn].metadata && nodes[rn].metadata.auto_detected)) {
+            topicsWithRealProducers[edges[ri].target.replace('topic:', '')] = true;
+            break;
+          }
+        }
+      }
+
+      // 3. Build lookup of current node IDs and topic IDs
+      var nodeIds = {};
+      var topicIds = {};
+      for (var li = 0; li < nodes.length; li++) {
+        nodeIds[nodes[li].id] = true;
+        if (nodes[li].kind === 'topic') topicIds[nodes[li].id] = true;
+      }
+
+      // 4. Re-inject missing inventory entries or prune stale ones
+      for (var invTopic in inventory) {
+        if (topicsWithRealProducers[invTopic]) {
+          delete inventory[invTopic];
+          invChanged = true;
+          continue;
+        }
+        var entry = inventory[invTopic];
+        if (nodeIds[entry.nodeId]) continue; // already present
+        if (!topicIds['topic:' + invTopic]) {
+          delete inventory[invTopic]; // topic removed from cluster
+          invChanged = true;
+          continue;
+        }
+        // Re-inject the saved producer node + edge (use user name if assigned)
+        var reLabel = producerNames[invTopic] || entry.label;
+        nodes.push({
+          id: entry.nodeId,
+          kind: 'app',
+          label: reLabel,
+          metadata: { auto_detected: true }
+        });
+        edges.push({
+          source: entry.nodeId,
+          target: 'topic:' + invTopic,
+          direction: 'produce',
+          metrics: { messages_per_sec: entry.lastRate || 0, bytes_per_sec: 0, lag: null, partitions: [] }
+        });
+      }
+
+      if (invChanged) saveProducerInventory(inventory);
+
+      state.topology = { nodes: nodes, edges: edges };
       state.lastUpdated = new Date();
       state.emit('topologyChanged', state.topology);
     },
@@ -77,6 +180,45 @@ var State = (function() {
     setTrackedTopics: function(topics) {
       state.trackedTopics = topics || [];
       state.emit('trackedTopicsChanged', state.trackedTopics);
+    },
+
+    /* ── Producer naming ── */
+    setProducerName: function(topic, name) {
+      var names = loadProducerNames();
+      if (name) {
+        names[topic] = name;
+      } else {
+        delete names[topic];
+      }
+      saveProducerNames(names);
+      // Also update inventory label so re-injection uses it
+      var inv = loadProducerInventory();
+      if (inv[topic]) {
+        inv[topic].label = name || inv[topic].label;
+        saveProducerInventory(inv);
+      }
+      // Re-apply to current topology nodes
+      var topo = state.topology;
+      for (var i = 0; i < topo.nodes.length; i++) {
+        var n = topo.nodes[i];
+        if (n.metadata && n.metadata.auto_detected) {
+          for (var j = 0; j < topo.edges.length; j++) {
+            var e = topo.edges[j];
+            if (e.source === n.id && e.direction === 'produce') {
+              var t = e.target.replace('topic:', '');
+              if (t === topic) {
+                n.label = name || n.label;
+              }
+            }
+          }
+        }
+      }
+      state.emit('topologyChanged', topo);
+    },
+
+    getProducerName: function(topic) {
+      var names = loadProducerNames();
+      return names[topic] || null;
     },
 
     /* ── Derived helpers ── */

@@ -33,10 +33,7 @@ var Sankey = (function() {
   }
 
   // Build the zoom control overlay (HTML, lives outside SVG)
-  function buildZoomControls(container) {
-    var existing = container.querySelector('.sankey-zoom-controls');
-    if (existing) existing.remove();
-
+  function buildZoomControls(target) {
     var wrap = document.createElement('div');
     wrap.className = 'sankey-zoom-controls';
 
@@ -62,17 +59,19 @@ var Sankey = (function() {
       Sankey.render(State.topology || { nodes: [], edges: [] });
     });
 
-    container.appendChild(wrap);
+    target.appendChild(wrap);
   }
 
   function renderSankey(topology) {
     var container = document.querySelector('.sankey-view');
     if (!container) return;
     var savedScrollTop = container.scrollTop;
-    container.innerHTML = '';
+
+    // Build new content offscreen to avoid flicker
+    var frag = document.createDocumentFragment();
 
     // ── Zoom controls (always shown) ──
-    buildZoomControls(container);
+    buildZoomControls(frag);
 
     var nodes = topology.nodes || [];
     var edges = topology.edges || [];
@@ -612,41 +611,7 @@ var Sankey = (function() {
       svg.appendChild(g);
     });
 
-    // ── Legend (bottom-left) — cap at 12 topics ──
-    if (topics.length > 0) {
-      var MAX_LEGEND = 12;
-      var legendTopics = topics.slice(0, MAX_LEGEND);
-      var moreCount = topics.length - MAX_LEGEND;
-      var legendRows = legendTopics.length + (moreCount > 0 ? 1 : 0);
-      var legendH = S(14) + legendRows * S(11) + S(6);
-      var legendW = S(145);
-      var lg = svgEl('g', { transform: 'translate(' + S(12) + ',' + (H - legendH - S(6)) + ')', class: 'sankey-legend' });
-      lg.appendChild(svgEl('rect', {
-        x: 0, y: 0, width: legendW, height: legendH, rx: S(7),
-        fill: '#0d0d20', stroke: '#1e1e3a', 'stroke-width': '1', opacity: '.95',
-        class: 'legend-bg'
-      }));
-      lg.appendChild(svgText(S(10), S(13), 'TOPIC COLORS', {
-        fill: '#334155', 'font-size': '8', 'font-weight': '600', 'letter-spacing': '.8'
-      }));
-      var ly = S(25);
-      legendTopics.forEach(function(t) {
-        var c = topicColor(t.id);
-        lg.appendChild(svgEl('rect', {
-          x: S(10), y: ly, width: S(14), height: S(3.5), rx: S(2), fill: c
-        }));
-        lg.appendChild(svgText(S(30), ly + S(4), truncSvg(t.label || stripPrefix(t.id), legendW - S(35), 9), {
-          fill: '#94a3b8', 'font-size': '9'
-        }));
-        ly += S(11);
-      });
-      if (moreCount > 0) {
-        lg.appendChild(svgText(S(10), ly + S(4), '+' + moreCount + ' more', {
-          fill: '#64748b', 'font-size': '8', 'font-style': 'italic'
-        }));
-      }
-      svg.appendChild(lg);
-    }
+    // Legend moved to standalone HTML panel (see app.js updateTopicLegend)
 
     // Highlight selected node
     if (State.selectedNode) {
@@ -698,7 +663,7 @@ var Sankey = (function() {
       })(allNodeGroups[hi]);
     }
 
-    container.appendChild(svg);
+    frag.appendChild(svg);
 
     // ── Focus mode overlay indicator ──
     if (focusNode) {
@@ -720,8 +685,12 @@ var Sankey = (function() {
         ev.stopPropagation();
         State.deselectNode();
       });
-      container.appendChild(focusBar);
+      frag.appendChild(focusBar);
     }
+
+    // Atomic swap — single repaint instead of incremental rebuild
+    container.innerHTML = '';
+    container.appendChild(frag);
 
     // Restore scroll position after re-render (wait for browser layout)
     requestAnimationFrame(function() {

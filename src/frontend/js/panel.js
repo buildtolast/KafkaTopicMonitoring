@@ -148,6 +148,58 @@ var Panel = (function() {
     var w = panelHeader(panel, node.label || node.id, 'App \u00b7 ' + rl);
     w.querySelector('h3').style.color = rc;
 
+    // Allow user to name auto-detected producers
+    var isAuto = node.metadata && node.metadata.auto_detected;
+    if (isAuto) {
+      // Find the topic this producer writes to (for naming key)
+      var producerTopic = null;
+      for (var pi = 0; pi < topology.edges.length; pi++) {
+        if (topology.edges[pi].source === node.id && topology.edges[pi].direction === 'produce') {
+          producerTopic = topology.edges[pi].target.replace('topic:', '');
+          break;
+        }
+      }
+      if (producerTopic) {
+        var nameBox = el('div', { className: 'panel-name-box' });
+        var nameLabel = el('div', { className: 'pnb-label' }, 'Assign App Name');
+        var nameRow = el('div', { className: 'pnb-row' });
+        var currentName = State.getProducerName(producerTopic) || '';
+        var nameInput = el('input', {
+          type: 'text',
+          className: 'pnb-input',
+          placeholder: 'e.g. order-service',
+          value: currentName
+        });
+        var saveBtn = el('button', { className: 'pnb-save' }, 'Save');
+        var clearBtn = el('button', { className: 'pnb-clear' }, '\u00d7');
+
+        var capturedTopic = producerTopic;
+        saveBtn.addEventListener('click', function() {
+          var val = nameInput.value.trim();
+          if (val) {
+            State.setProducerName(capturedTopic, val);
+          }
+        });
+        clearBtn.addEventListener('click', function() {
+          nameInput.value = '';
+          State.setProducerName(capturedTopic, null);
+        });
+        nameInput.addEventListener('keydown', function(evt) {
+          if (evt.key === 'Enter') {
+            var val = nameInput.value.trim();
+            if (val) State.setProducerName(capturedTopic, val);
+          }
+        });
+
+        nameRow.appendChild(nameInput);
+        nameRow.appendChild(saveBtn);
+        if (currentName) nameRow.appendChild(clearBtn);
+        nameBox.appendChild(nameLabel);
+        nameBox.appendChild(nameRow);
+        w.appendChild(nameBox);
+      }
+    }
+
     // Rates
     section(w, 'Throughput');
     if (produceRate > 0) row(w, 'Producing', formatRate(produceRate));
@@ -191,6 +243,38 @@ var Panel = (function() {
           row(w, '  lag', lagText(lag), { color: '#52525b' }, { color: lagColor(lag) });
         }
       });
+    }
+
+    // Related producers — find all producers feeding into this consumer's topics
+    if (consumedEdges.length > 0) {
+      var consumedTopics = {};
+      consumedEdges.forEach(function(e) { consumedTopics[e.source] = true; });
+
+      var relatedProducers = {};
+      topology.edges.forEach(function(e) {
+        if (e.direction === 'produce' && consumedTopics[e.target] && e.source !== node.id) {
+          if (!relatedProducers[e.source]) relatedProducers[e.source] = [];
+          relatedProducers[e.source].push(e);
+        }
+      });
+
+      var producerIds = Object.keys(relatedProducers);
+      if (producerIds.length > 0) {
+        section(w, 'Related Producers');
+        producerIds.forEach(function(pid) {
+          var prodNode = topology.nodes.find(function(n) { return n.id === pid; });
+          var prodLabel = prodNode ? (prodNode.label || pid) : pid;
+          var prodColor = prodNode ? roleColor(prodNode) : '#3b82f6';
+          var isAuto = prodNode && prodNode.metadata && prodNode.metadata.auto_detected;
+
+          relatedProducers[pid].forEach(function(e) {
+            var rate = (e.metrics && e.metrics.messages_per_sec) || 0;
+            var topicName = (e.target || '').replace('topic:', '');
+            var label = prodLabel + ' \u2192 ' + topicName;
+            row(w, (isAuto ? '? ' : '\u25cf ') + label, formatRate(rate), { color: prodColor });
+          });
+        });
+      }
     }
 
     // Total lag summary
