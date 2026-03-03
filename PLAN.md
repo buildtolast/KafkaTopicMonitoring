@@ -102,6 +102,34 @@
 - Byte rates not available from watermarks (only message counts)
 - First poll shows 0 rates (no previous watermark baseline); rates appear on second poll
 
+## Phase 1.4 — Runtime Broker Config & Startup Wizard (Complete ✓)
+
+### Backend
+- [x] `SecurityConfig` struct extractable from `AppConfig` for runtime reuse
+- [x] `validate_brokers()` utility for broker address validation
+- [x] `KafkaCollector::new_from_security()` — create collector from runtime broker/security config
+- [x] `KafkaCollector::collect_filtered()` — topic filter support (empty = all)
+- [x] `KafkaCollector::list_available_topics()` — list non-internal topics
+- [x] `SharedTopicFilter` / `CollectorGeneration` — shared mutable state for runtime changes
+- [x] Collector loop checks generation counter, recreates Kafka client on config change
+- [x] REST API: `GET/POST /api/broker`, `GET /api/topics/available`, `POST /api/topics/filter`
+- [x] 9 new unit tests (SecurityConfig, validate_brokers, BrokerRequest/Response, TopicFilterRequest, AvailableTopicsResponse)
+
+### Frontend
+- [x] Broker connection panel (gear icon in topbar): bootstrap servers, SASL/SSL, connect/disconnect
+- [x] Topic filter panel: load topics, select/deselect all, apply filter
+- [x] Startup wizard: full-screen overlay with topology flow logo SVG
+  - Step 1: broker connection form (pre-filled from localStorage)
+  - Step 2: topic selection after successful connect
+  - Skip option for localhost:9092 defaults
+  - Fade-in/out animations, step indicator dots
+- [x] `wizard.css` + `wizard.js` — new modular files added to build.rs
+- [x] State extensions: `brokerConfig`, `availableTopics`, `trackedTopics` with events
+- [x] localStorage persistence (`kfw_broker_config`): wizard skipped on return visits
+
+### Test Impact
+- 78 tests pass (45 unit + 33 integration) — up from 69
+
 ## Phase 2 — Enhanced Metrics
 
 - [ ] Rolling-window metric storage in SQLite (last N minutes of per-edge rates)

@@ -12,6 +12,8 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 - **Application identity resolution** — glob-pattern mapping from `client.id`/`group.id` to human-readable names
 - **Deterministic layout** — stable node positioning with alphabetical sorting (no shuffling between refreshes)
 - **WebSocket live updates** — real-time topology snapshots pushed to all connected browsers
+- **Startup wizard** — first-launch modal with topology flow logo, broker connection form, and topic selection before the dashboard loads
+- **Runtime broker configuration** — change Kafka connections and topic filters from the browser without restarting
 - **Embedded frontend** — single binary with no external static files
 - **SASL/SSL support** — PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL with PLAIN/SCRAM authentication
 
@@ -100,6 +102,10 @@ Resolution chain (highest priority first):
 | `GET /api/metrics/{app_id}` | Per-app metrics with edges |
 | `GET /api/health` | Health check with uptime and counts |
 | `GET /api/config` | Safe config subset (no secrets) |
+| `GET /api/broker` | Current broker connection info |
+| `POST /api/broker` | Change broker connection at runtime |
+| `GET /api/topics/available` | List all Kafka topics |
+| `POST /api/topics/filter` | Enable/disable topic filtering |
 | `GET /ws` | WebSocket for live topology updates |
 
 ## Architecture
@@ -126,7 +132,7 @@ Throughput rates are computed from high watermark diffs between successive polls
 ```bash
 # Development
 cargo build
-cargo test          # 69 tests (36 unit + 33 integration)
+cargo test          # 78 tests (45 unit + 33 integration)
 
 # Release
 cargo build --release
@@ -164,12 +170,13 @@ src/
     identity.rs               App identity resolution
   api/
     routes.rs                 REST endpoints
+    broker.rs                 Broker connection & topic filter APIs
     websocket.rs              WebSocket broadcast
   frontend/
     mod.rs                    Embedded HTML serving
     shell_head/mid/foot.html  HTML shell fragments
-    styles/*.css              8 CSS modules
-    js/*.js                   8 JS modules
+    styles/*.css              10 CSS modules (incl. broker, wizard)
+    js/*.js                   10 JS modules (incl. broker, wizard)
 config/
   app-mappings.yaml           Identity mapping config
 docker/

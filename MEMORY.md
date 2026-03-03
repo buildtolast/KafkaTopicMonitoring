@@ -14,14 +14,17 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `src/aggregator/topology.rs` — Graph construction (7 steps): topic nodes, consumer-side app discovery, produce edges from topic_rates, app nodes, topic-rate distribution to edges, app-rate recomputation, deterministic sorting
 - `src/aggregator/identity.rs` — 4-level resolution: explicit mappings → group.id suffix strip → client.id → "unknown"
 - `src/api/routes.rs` — REST: GET /api/topology, /api/metrics/{app_id}, /api/health, /api/config
+- `src/api/broker.rs` — Runtime broker connection (GET/POST /api/broker), topic listing/filtering (/api/topics/*)
 - `src/api/websocket.rs` — WS upgrade, initial snapshot, mpsc broadcast, auto-cleanup disconnected clients
 - `src/frontend/mod.rs` — `include_str!` of build.rs-assembled index.html; catch-all serve
 
 ## Key Files — Frontend
-- `build.rs` — Assembles shell_head + 8 CSS + shell_mid + 8 JS + shell_foot → `$OUT_DIR/index.html`
-- `src/frontend/styles/` — 8 CSS files: variables, layout, topbar, cards, sankey, dashboard, panel, legend
-- `src/frontend/js/` — 8 JS files: state, utils, websocket, sankey, dashboard, panel, app, init
+- `build.rs` — Assembles shell_head + 10 CSS + shell_mid + 10 JS + shell_foot → `$OUT_DIR/index.html`
+- `src/frontend/styles/` — 10 CSS files: variables, layout, topbar, cards, sankey, dashboard, panel, broker, wizard, legend
+- `src/frontend/js/` — 10 JS files: state, utils, websocket, sankey, dashboard, panel, broker, wizard, app, init
 - Views: **Sankey flow** (3-column producers→topics→consumers, animated Bezier flows, scrollable, +/- zoom controls) + **Dashboard grid** (KPI cards, app/topic grids)
+- **Startup wizard** (`wizard.js`/`wizard.css`): full-screen overlay on first launch with topology flow logo SVG, 2-step (connect → topics), skipped via `kfw_broker_config` in localStorage
+- **Broker panel** (`broker.js`/`broker.css`): gear icon in topbar, runtime broker/SASL config + topic filter
 
 ## Key Files — Config & Docker
 - `config/app-mappings.yaml` — Glob-pattern identity mappings for 5 apps (Order, Payment, Inventory, Notification, Analytics)
@@ -36,7 +39,7 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - **Aggregator:** Merges collector outputs → TopologyGraph (nodes + edges + metrics); distributes topic-level rates to edges; deterministic node/edge sorting
 - **Identity:** Glob-pattern app-mappings.yaml → resolve client.id/group.id → human-readable app names
 - **Real-time:** WebSocket broadcast via mpsc channels, topology_snapshot on connect + each tick
-- **Shared state:** `Arc<RwLock<DashboardState>>` for topology, `WsClients` for WS connections
+- **Shared state:** `Arc<RwLock<DashboardState>>` for topology, `WsClients` for WS connections, `Arc<RwLock<String>>` for brokers, `SharedSecurityConfig` + `SharedTopicFilter` + `CollectorGeneration` for runtime broker changes
 - **Frontend:** Modular source files assembled by build.rs → compile-time embedded via include_str!
 
 ## Rate Computation
@@ -56,7 +59,7 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `cargo build` / `cargo run` — Build and run locally (connects to localhost:9092)
 - `./run.sh` — Launch helper (--dev, --docker, --full modes)
 - `docker compose up -d` — Start Kafka + simulator dev environment
-- `cargo test` — 69 tests (36 unit + 33 integration) across all modules
+- `cargo test` — 78 tests (45 unit + 33 integration) across all modules
 - Frontend changes require recompile (build.rs assembles at build time)
 
 ## Important Patterns
@@ -80,13 +83,10 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `run.sh --full` uses `docker compose down -v` to clear all Kafka topics/data before restart
 
 ## Recent Changes
+- **bd9ea3a** — Startup wizard with topology flow logo, runtime broker/topic config, broker API
 - **eb15205** — Responsive Sankey: dynamic viewBox, lighter fonts, +/- zoom controls
 - **50336b2** — Remove JMX/Jolokia dependency, add watermark-based rates, fix card fonts
 - **9fb57b6** — Update docs: reflect bug fixes, stabilization work, and run.sh usage
-- **fbbf2f5** — Distribute topic JMX rates to edges, fix UI overflow and scrolling
-- **02c6029** — Fix topology: producers and consumers now visible in Sankey
-- **af03123** — Fix Sankey topic overlap when many topics are present
-- **76def83** — Add run.sh with all launch modes
 
 ## Documentation Files
 - `SPEC.md` — Full specification with data model, UI interactions, phased delivery
