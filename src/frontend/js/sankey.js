@@ -76,17 +76,36 @@ var Sankey = (function() {
     var nodes = topology.nodes || [];
     var edges = topology.edges || [];
 
-    // ── Focus mode: filter to selected node's neighborhood ──
+    // ── Focus mode: filter to selected node's full data-flow path ──
+    // Two-hop walk: selected app → connected topics → apps on the other side
     var focusNode = State.selectedNode;
     if (focusNode) {
       var neighborIds = {};
       neighborIds[focusNode] = true;
+
+      // First hop: direct connections (topics this app produces/consumes)
+      var connectedTopicIds = {};
       edges.forEach(function(e) {
         if (e.source === focusNode || e.target === focusNode) {
           neighborIds[e.source] = true;
           neighborIds[e.target] = true;
+          // Track connected topics for second hop
+          if (e.direction === 'produce' && e.source === focusNode) connectedTopicIds[e.target] = true;
+          if (e.direction === 'consume' && e.target === focusNode) connectedTopicIds[e.source] = true;
         }
       });
+
+      // Second hop: apps on the other side of connected topics
+      // (producers if we selected a consumer, consumers if we selected a producer)
+      edges.forEach(function(e) {
+        if (e.direction === 'produce' && connectedTopicIds[e.target]) {
+          neighborIds[e.source] = true; // producer feeding same topic
+        }
+        if (e.direction === 'consume' && connectedTopicIds[e.source]) {
+          neighborIds[e.target] = true; // consumer reading same topic
+        }
+      });
+
       nodes = nodes.filter(function(n) { return neighborIds[n.id]; });
       edges = edges.filter(function(e) {
         return neighborIds[e.source] && neighborIds[e.target];
