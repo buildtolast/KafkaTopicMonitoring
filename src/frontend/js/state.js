@@ -185,6 +185,14 @@ var State = (function() {
 
       state.topology = { nodes: nodes, edges: edges };
       state.lastUpdated = new Date();
+      // Clear stale selectedNode if the node was removed by merge
+      if (state.selectedNode) {
+        var stillExists = false;
+        for (var si = 0; si < nodes.length; si++) {
+          if (nodes[si].id === state.selectedNode) { stillExists = true; break; }
+        }
+        if (!stillExists) state.selectedNode = null;
+      }
       state.emit('topologyChanged', state.topology);
     },
 

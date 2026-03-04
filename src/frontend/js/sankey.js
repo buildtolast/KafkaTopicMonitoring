@@ -113,7 +113,11 @@ var Sankey = (function() {
     }
 
     if (nodes.length === 0) {
-      container.innerHTML += '<div style="color:#64748b;text-align:center;margin-top:120px;font-size:13px;">Waiting for topology data\u2026</div>';
+      frag.appendChild(el('div', {
+        style: { color: '#64748b', textAlign: 'center', marginTop: '120px', fontSize: '13px' }
+      }, 'Waiting for topology data\u2026'));
+      container.innerHTML = '';
+      container.appendChild(frag);
       return;
     }
 
