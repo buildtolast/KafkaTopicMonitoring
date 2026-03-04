@@ -22,6 +22,11 @@ var Sankey = (function() {
     return str.substring(0, maxChars - 1) + '\u2026';
   }
 
+  // Estimate SVG text width (px) for a string at a given fontSize
+  function measureTextW(str, fontSize) {
+    return str.length * fontSize * 0.62;
+  }
+
   // Read / write zoom level (persisted in localStorage)
   function getZoom() {
     return parseFloat(localStorage.getItem('kfw_zoom') || '1');
@@ -132,9 +137,8 @@ var Sankey = (function() {
 
     // Layout constants (proportional to W)
     var PAD_T = S(40), PAD_B = S(50), GAP = S(10);
-    var COL_L = W * 0.15, COL_M = W * 0.50, COL_R = W * 0.85;
-    var CW = S(150), CH = S(58);    // app card size
-    var TW = S(145), TH = S(62);    // topic node size
+    var CH = S(58);    // minimum app card height
+    var TH = S(62);    // topic node height
     var H_MIN = focusNode ? 0 : S(680);
 
     // Assign topic colors from actual topic list
@@ -177,6 +181,47 @@ var Sankey = (function() {
         consumedTopicMap[e.target].push(e);
       }
     });
+
+    // ── Dynamic column widths — fit cards to text content ──
+    var MIN_CW = S(150), MAX_CW = S(280);
+    var MIN_TW = S(145), MAX_TW = S(240);
+
+    var CW_L = MIN_CW;
+    leftApps.forEach(function(app) {
+      var name = app.label || stripPrefix(app.id);
+      var nameW = measureTextW(name, 12) + S(48);
+      CW_L = Math.max(CW_L, nameW);
+    });
+    CW_L = Math.min(CW_L, MAX_CW);
+
+    var TW_M = MIN_TW;
+    topics.forEach(function(t) {
+      var name = t.label || stripPrefix(t.id);
+      var nameW = measureTextW(name, 13) + S(24);
+      TW_M = Math.max(TW_M, nameW);
+    });
+    TW_M = Math.min(TW_M, MAX_TW);
+
+    var CW_R = MIN_CW;
+    rightApps.forEach(function(app) {
+      var name = app.label || stripPrefix(app.id);
+      var nameW = measureTextW(name, 12) + S(48);
+      CW_R = Math.max(CW_R, nameW);
+    });
+    CW_R = Math.min(CW_R, MAX_CW);
+
+    // Position columns dynamically with flow curve gaps
+    var SIDE_PAD = S(20);
+    var totalCardW = CW_L + TW_M + CW_R;
+    var FLOW_GAP = Math.max(S(50), (W - totalCardW - 2 * SIDE_PAD) / 2);
+    if (totalCardW + 2 * S(50) + 2 * SIDE_PAD > W) {
+      W = Math.round(totalCardW + 2 * S(50) + 2 * SIDE_PAD);
+      FLOW_GAP = S(50);
+    }
+
+    var COL_L = SIDE_PAD + CW_L / 2;
+    var COL_M = SIDE_PAD + CW_L + FLOW_GAP + TW_M / 2;
+    var COL_R = SIDE_PAD + CW_L + FLOW_GAP + TW_M + FLOW_GAP + CW_R / 2;
 
     // ── Per-card heights (dynamic based on topic connections) ──
     var CARD_TOP = S(44);      // name + rate area
@@ -252,9 +297,9 @@ var Sankey = (function() {
       return pos;
     }
 
-    var PP = spreadPosVar(leftApps, COL_L, CW, leftHeights);
-    var TP = spreadPos(topics, COL_M, TW, TH);
-    var CP = spreadPosVar(rightApps, COL_R, CW, rightHeights);
+    var PP = spreadPosVar(leftApps, COL_L, CW_L, leftHeights);
+    var TP = spreadPos(topics, COL_M, TW_M, TH);
+    var CP = spreadPosVar(rightApps, COL_R, CW_R, rightHeights);
 
     // Column headers
     [[COL_L, 'PRODUCERS'], [COL_M, 'TOPICS'], [COL_R, 'CONSUMERS']].forEach(function(h) {
@@ -266,7 +311,7 @@ var Sankey = (function() {
 
     // Subtle vertical guide lines
     var gg = svgEl('g', { opacity: '0.04' });
-    [COL_L + CW/2 + S(12), COL_M - TW/2 - S(12), COL_M + TW/2 + S(12), COL_R - CW/2 - S(12)].forEach(function(x) {
+    [COL_L + CW_L/2 + S(12), COL_M - TW_M/2 - S(12), COL_M + TW_M/2 + S(12), COL_R - CW_R/2 - S(12)].forEach(function(x) {
       gg.appendChild(svgEl('line', {
         x1: x, y1: PAD_T - S(8), x2: x, y2: H - PAD_B + S(8),
         stroke: '#94a3b8', 'stroke-width': '1'
