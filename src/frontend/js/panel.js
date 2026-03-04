@@ -7,22 +7,34 @@ var Panel = (function() {
     if (!panel) return;
     panel.innerHTML = '';
 
+    // Split panel: scrollable detail area (top 60%) + fixed topics area (bottom 40%)
+    var detailArea = el('div', { className: 'panel-detail-area' });
+    var topicsArea = el('div', { className: 'panel-topics-area' });
+    var connectedEdges = null;
+
     if (!nodeId) {
-      renderEmpty(panel);
-      return;
-    }
-
-    var node = State.getNode(nodeId);
-    if (!node) {
-      renderEmpty(panel);
-      return;
-    }
-
-    if (node.kind === 'topic') {
-      renderTopicPanel(panel, node, topology);
+      renderEmpty(detailArea);
     } else {
-      renderAppPanel(panel, node, topology);
+      var node = State.getNode(nodeId);
+      if (!node) {
+        renderEmpty(detailArea);
+      } else if (node.kind === 'topic') {
+        renderTopicPanel(detailArea, node, topology);
+      } else {
+        renderAppPanel(detailArea, node, topology);
+        var producedEdges = getProducedTopics(nodeId);
+        var consumedEdges = getConsumedTopics(nodeId);
+        if (producedEdges.length > 0 || consumedEdges.length > 0) {
+          connectedEdges = { produced: producedEdges, consumed: consumedEdges };
+        }
+      }
     }
+
+    // Always render topic list in the fixed bottom area
+    renderTopicList(topicsArea, connectedEdges);
+
+    panel.appendChild(detailArea);
+    panel.appendChild(topicsArea);
   }
 
   function renderEmpty(panel) {
@@ -30,8 +42,6 @@ var Panel = (function() {
     empty.appendChild(el('div', null, 'No node selected'));
     empty.appendChild(el('div', { className: 'pe-hint' }, 'Click a node or card to see details'));
     panel.appendChild(empty);
-    // Always show the topic list
-    renderTopicList(panel, null);
   }
 
   function panelHeader(panel, title, subtitle) {
@@ -323,8 +333,6 @@ var Panel = (function() {
       row(w, 'Total Lag', formatNumber(totalLag), null, { color: lagColor(totalLag) });
     }
 
-    // All topics — scrollable list at bottom
-    renderTopicList(w, { produced: producedEdges, consumed: consumedEdges });
   }
 
   /* ── Shared topic list (shown in all panel states) ── */
