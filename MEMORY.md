@@ -8,11 +8,11 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `src/config.rs` — CLI args (clap) + env vars: Kafka, SASL, server, layout; validates + redacts credentials
 - `src/models.rs` — All types: TopologyGraph, nodes (App/Topic), edges (Produce/Consume), WsMessage protocol, AppMappingConfig, collector intermediates (KafkaSnapshot includes topic_rates)
 - `src/error.rs` — `KfwError` enum (6 variants) with actix ResponseError + HTTP status codes
-- `src/collector/mod.rs` — Background poll loop: AdminClient → aggregator → DashboardState → WS broadcast
+- `src/collector/mod.rs` — Background poll loop: AdminClient → aggregator → DashboardState → WS broadcast; topology summary export (`topology.txt`)
 - `src/collector/admin_client.rs` — KafkaCollector: metadata, consumer groups, lag computation (committed offsets vs watermarks), watermark-diff rate computation (messages_in_per_sec)
 - `src/aggregator/mod.rs` — Delegates to topology::build_topology()
-- `src/aggregator/topology.rs` — Graph construction (7 steps): topic nodes, consumer-side app discovery, produce edges from topic_rates, app nodes, topic-rate distribution to edges, app-rate recomputation, deterministic sorting
-- `src/aggregator/identity.rs` — 4-level resolution: explicit mappings → group.id suffix strip → client.id → "unknown"
+- `src/aggregator/topology.rs` — Graph construction (7.5 steps): topic nodes, consumer-side app discovery, produce edges, auto-detect orphan producers, app nodes, topic-rate distribution, app-rate recomputation, deterministic sorting
+- `src/aggregator/identity.rs` — 4-level resolution: explicit mappings → service prefix → group.id suffix strip → client.id → "unknown"
 - `src/api/routes.rs` — REST: GET /api/topology, /api/metrics/{app_id}, /api/health, /api/config
 - `src/api/broker.rs` — Runtime broker connection (GET/POST /api/broker), topic listing/filtering (/api/topics/*)
 - `src/api/websocket.rs` — WS upgrade, initial snapshot, mpsc broadcast, auto-cleanup disconnected clients
@@ -20,10 +20,11 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 
 ## Key Files — Frontend
 - `build.rs` — Assembles shell_head + 10 CSS + shell_mid + 10 JS + shell_foot → `$OUT_DIR/index.html`
-- `src/frontend/styles/` — 10 CSS files: variables, layout, topbar, cards, sankey, dashboard, panel, broker, wizard, legend
+- `src/frontend/styles/` — 10 CSS files: variables, layout, topbar, cards, sankey, dashboard, panel, broker, wizard
 - `src/frontend/js/` — 10 JS files: state, utils, websocket, sankey, dashboard, panel, broker, wizard, app, init
-- Views: **Sankey flow** (3-column producers→topics→consumers, animated Bezier flows, scrollable, +/- zoom controls) + **Dashboard grid** (KPI cards, app/topic grids)
-- **Startup wizard** (`wizard.js`/`wizard.css`): full-screen overlay on first launch with topology flow logo SVG, 2-step (connect → topics), skipped via `kfw_broker_config` in localStorage
+- Views: **Sankey flow** (3-column producers→topics→consumers, animated Bezier flows, dynamic card widths, scrollable, +/- zoom controls, SVG export button) + **Dashboard grid** (KPI cards, app/topic grids)
+- **Detail panel** split into scrollable detail area (top 60%) + fixed topics list (bottom 40%)
+- **Startup wizard** (`wizard.js`/`wizard.css`): full-screen overlay on first launch, 2-step (connect → topics), skipped via `kfw_broker_config` in localStorage
 - **Broker panel** (`broker.js`/`broker.css`): gear icon in topbar, runtime broker/SASL config + topic filter
 
 ## Key Files — Config & Docker
@@ -37,7 +38,7 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - **Server:** actix-web with CORS, embedded HTML frontend
 - **Collector:** Background tokio task polling Kafka AdminClient; computes throughput rates from watermark diffs between polls (no JMX/Jolokia needed)
 - **Aggregator:** Merges collector outputs → TopologyGraph (nodes + edges + metrics); distributes topic-level rates to edges; deterministic node/edge sorting
-- **Identity:** Glob-pattern app-mappings.yaml → resolve client.id/group.id → human-readable app names
+- **Identity:** Glob-pattern app-mappings.yaml → resolve client.id/group.id → human-readable app names; service prefix auto-grouping
 - **Real-time:** WebSocket broadcast via mpsc channels, topology_snapshot on connect + each tick
 - **Shared state:** `Arc<RwLock<DashboardState>>` for topology, `WsClients` for WS connections, `Arc<RwLock<String>>` for brokers, `SharedSecurityConfig` + `SharedTopicFilter` + `CollectorGeneration` for runtime broker changes
 - **Frontend:** Modular source files assembled by build.rs → compile-time embedded via include_str!
@@ -59,7 +60,8 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `cargo build` / `cargo run` — Build and run locally (connects to localhost:9092)
 - `./run.sh` — Launch helper (--dev, --docker, --full modes)
 - `docker compose up -d` — Start Kafka + simulator dev environment
-- `cargo test` — 78 tests (45 unit + 33 integration) across all modules
+- `cargo test` — 98 tests (64 unit + 34 integration) across all modules
+- Rust 1.75+ required, librdkafka bundled via cmake-build feature
 - Frontend changes require recompile (build.rs assembles at build time)
 
 ## Important Patterns
@@ -70,27 +72,36 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - App aggregate rates recomputed from enriched edges
 - Nodes sorted by ID, edges by source+target for deterministic API output
 - Frontend sorts producers/consumers/topics alphabetically for stable vertical positioning
-- SVG text truncated with `truncSvg()` (estimated char width = fontSize × 0.62) since SVG has no text-overflow
+- Dynamic card widths: `measureTextW()` computes per-column widths (min S(150)/S(145), max S(280)/S(240)); columns positioned with flow gaps; `truncSvg()` is safety-net only
 - Sankey uses dynamic viewBox (W = containerWidth / zoom); S() helper scales all spatial dimensions
 - Font sizes are fixed pixel values (not scaled): names 12px, rates 15px, topic names/rates 13px, labels 9px
 - Font-weights: names 500, rates 600, labels 400 (lighter than default bold for clean appearance)
 - Stroke-widths: app cards 1, topic cards 1.2, topic glow 0.8 (thin, not heavy)
 - Zoom controls: +/- buttons (10% steps, 50%-200% range), persisted in localStorage (`kfw_zoom`)
-- Sankey view scrollable for large topologies (>20 topics); legend capped at 12 entries
-- Member partition assignments intentionally stubbed (rdkafka limitation); lag-based discovery compensates
+- Sankey view scrollable for large topologies (>20 topics)
+- Panel split: `.panel-detail-area` (flex: 6, scrollable) + `.panel-topics-area` (flex: 4, fixed bottom with own scroll)
+- SVG export: `exportTopologySvg()` in app.js clones live Sankey SVG, adds background/fonts/timestamp, strips animations, triggers browser download
+- DocumentFragment double-buffering for flicker-free re-renders in Sankey + Dashboard
+- Deselect buttons use `mousedown` (not `click`) to avoid race with DOM replacement during re-renders
+- Escape key globally deselects the current node
+- Topology summary exported to `topology.txt` on structure changes (fingerprint-based change detection)
+- Auto-detected producers: watermark-based orphan detection; sticky via localStorage inventory (`kfw_auto_producers`)
+- User-assigned names: producers (`kfw_producer_names`), apps/consumers (`kfw_app_names`)
+- Broker config persisted in localStorage (`kfw_broker_config`), wizard skipped on return visits
 - Credential redaction in Debug impl and safe_subset() API
 - Frontend sparklines use random placeholder data (not connected to real historical metrics)
 - `run.sh --full` uses `docker compose down -v` to clear all Kafka topics/data before restart
 
 ## Recent Changes
-- **bd9ea3a** — Startup wizard with topology flow logo, runtime broker/topic config, broker API
-- **eb15205** — Responsive Sankey: dynamic viewBox, lighter fonts, +/- zoom controls
-- **50336b2** — Remove JMX/Jolokia dependency, add watermark-based rates, fix card fonts
-- **9fb57b6** — Update docs: reflect bug fixes, stabilization work, and run.sh usage
+- **0b6e695** — Remove canvas topic legend; split panel into detail area (60%) + fixed topics list (40%)
+- **5a9e5e0** — Dynamic Sankey card widths based on text content (measureTextW, per-column min/max)
+- **2a8c0a1** — Client-side SVG export button (replaces backend auto-export)
+- **b38707d** — Fix innerHTML accumulation freeze, stale selectedNode after merge
 
 ## Documentation Files
 - `SPEC.md` — Full specification with data model, UI interactions, phased delivery
-- `README.md` — Quick start, config reference, architecture
+- `README.md` — Quick start, config reference, architecture, use cases & benefits
 - `ARCHITECTURE.md` — Detailed architecture with data flow diagrams
-- `PLAN.md` — Roadmap: Phase 1 MVP status, Phase 2-5 future work
+- `PLAN.md` — Roadmap: Phase 1 MVP status through 1.7, Phase 2-5 future work
+- `TODO.md` — Enhancement backlog organized by category
 - `MEMORY.md` — This file; project context for resuming sessions

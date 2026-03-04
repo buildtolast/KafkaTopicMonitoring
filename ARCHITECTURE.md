@@ -15,7 +15,7 @@ KafkaWorkflow is a single-binary monitoring dashboard that visualizes Kafka clus
 │         │                                     │          │              │
 │  ┌──────┴───────┐                      ┌──────┴──┐  ┌───┴──────────┐  │
 │  │ AdminClient  │                      │ REST API│  │ WS Broadcast │  │
-│  │ JMX Scraper  │                      │ actix   │  │ mpsc channels│  │
+│  │ (watermarks) │                      │ actix   │  │ mpsc channels│  │
 │  └──────────────┘                      └─────────┘  └──────────────┘  │
 │                                                                         │
 │  ┌──────────────────────────────────────────────────────────────────┐   │
@@ -36,38 +36,44 @@ KafkaWorkflow is a single-binary monitoring dashboard that visualizes Kafka clus
 ### Collection Cycle (every N seconds)
 
 ```
-1. AdminClient                    2. JMX Scraper (optional)
-   ├── listTopics()                  ├── /jolokia/read/BrokerTopicMetrics
-   ├── fetchMetadata()               │   → messages_in/s, bytes_in/s per topic
-   ├── fetchGroupList()              ├── /jolokia/read/Produce,client-id=*
-   │   └── per group:               │   → produce rate per client
-   │       ├── members               └── /jolokia/read/Fetch,client-id=*
-   │       ├── client_ids                → consume rate per client
+1. AdminClient (KafkaCollector)
+   ├── listTopics()
+   ├── fetchMetadata()
+   ├── fetchGroupList()
+   │   └── per group:
+   │       ├── members
+   │       ├── client_ids
    │       └── hosts
-   └── per topic-partition:
-       ├── committed offsets
-       ├── high watermarks
-       └── lag = high - committed
+   ├── per topic-partition:
+   │   ├── committed offsets
+   │   ├── high watermarks
+   │   └── lag = high - committed
+   └── Watermark rate computation:
+       ├── Track prev_watermarks per topic-partition
+       ├── messages_in_per_sec = delta_messages / elapsed_secs
+       └── topic_rates included in KafkaSnapshot
 
-              ↓                              ↓
-        KafkaSnapshot                  JmxMetrics
-              └──────────┬───────────────┘
                          ↓
-                    3. Aggregator
-                    ├── Create topic nodes (+ JMX rates)
+                   KafkaSnapshot
+                   (topics, groups, lag, topic_rates)
+                         ↓
+                    2. Aggregator (7.5 steps)
+                    ├── Create topic nodes (+ watermark rates)
                     ├── Discover consumer apps (from groups)
-                    ├── Discover producer apps (from JMX)
-                    ├── Resolve identities (app-mappings.yaml)
                     ├── Build produce edges (App → Topic)
-                    ├── Build consume edges (Topic → App + lag)
-                    └── Compute aggregate per-app rates
+                    ├── Auto-detect orphan producers (watermark activity)
+                    ├── Resolve identities (app-mappings.yaml)
+                    ├── Build app nodes (producer/consumer/both roles)
+                    ├── Distribute topic rates to edges
+                    └── Recompute aggregate per-app rates
                          ↓
                    TopologyGraph { nodes, edges }
                          ↓
               ┌──────────┴──────────┐
               ↓                     ↓
-    4. Update DashboardState   5. WS Broadcast
+    3. Update DashboardState   4. WS Broadcast
        (Arc<RwLock>)              topology_snapshot → all clients
+                                  + topology.txt export (on change)
 ```
 
 ### Application Identity Resolution
@@ -101,7 +107,7 @@ Input: client_id, group_id, principal
 - **TopologyEdge** — `{ source, target, direction: Produce|Consume, metrics: EdgeMetrics }`
 - **WsMessage** — tagged enum: `TopologySnapshot | MetricsUpdate | TopologyDiff`
 - **AppMappingConfig** — deserialized from YAML, holds glob-pattern identity rules
-- **Collector types** — `KafkaSnapshot`, `JmxMetrics`, intermediates for raw data
+- **Collector types** — `KafkaSnapshot` (includes `topic_rates`), collector intermediates
 
 ### `src/collector/admin_client.rs`
 - Wraps `rdkafka::AdminClient` and `BaseConsumer`
@@ -110,18 +116,14 @@ Input: client_id, group_id, principal
 - Lag computation: committed offsets vs high watermarks per partition
 - Filters internal topics (`__*`) and own collector group
 
-### `src/collector/jmx_scraper.rs`
-- HTTP client querying Jolokia REST on each broker
-- Three MBean query types: topic rates, producer rates, consumer rates
-- Extracts `OneMinuteRate` from Jolokia JSON responses
-- Fault-tolerant: individual broker failures don't stop collection
-
 ### `src/aggregator/topology.rs`
-- Core graph construction from `KafkaSnapshot` + `JmxMetrics`
+- Core graph construction from `KafkaSnapshot` + `AppMappingConfig` (7.5 steps)
 - `AppAccumulator` tracks per-app state during construction
 - Node IDs: `app:order-service`, `topic:orders`
 - Consumer edges enriched with per-partition lag sums
-- Producer JMX rates distributed evenly across topics (approximation)
+- Step 3.5: auto-detect orphan producers via watermark activity
+- Topic watermark rates distributed evenly across edges (per-client breakdown not available)
+- App aggregate rates recomputed from enriched edges
 
 ### `src/aggregator/identity.rs`
 - `resolve_app_name()` — 4-level fallback chain
@@ -150,9 +152,9 @@ Input: client_id, group_id, principal
 ```
 build.rs assembles at compile time:
   shell_head.html  →  <!DOCTYPE>, <meta>, <style>
-  styles/*.css     →  8 CSS modules (variables, layout, topbar, cards, sankey, dashboard, panel, legend)
+  styles/*.css     →  10 CSS modules (variables, layout, topbar, cards, sankey, dashboard, panel, broker, wizard)
   shell_mid.html   →  </style>, <body>, <div id="app">, <script>
-  js/*.js          →  8 JS modules (state, utils, websocket, sankey, dashboard, panel, app, init)
+  js/*.js          →  10 JS modules (state, utils, websocket, sankey, dashboard, panel, app, broker, wizard, init)
   shell_foot.html  →  </script></body></html>
 ```
 
@@ -239,8 +241,7 @@ Currently only `topology_snapshot` is emitted. `metrics_update` and `topology_di
 docker-compose.yml
 ├── kafka (KRaft mode)
 │   ├── Port 9092 — client connections
-│   ├── Port 8778 — Jolokia JMX REST
-│   └── confluentinc/cp-kafka:7.7.1 + jolokia-jvm.jar
+│   └── confluentinc/cp-kafka:7.7.1
 └── simulator (Python)
     ├── Creates 5 topics (orders, payments, inventory-updates, order-events, notifications)
     ├── 5 producer streams (80–500 msg/s with ±15% jitter)

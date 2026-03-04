@@ -15,7 +15,11 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 - **User-assigned producer names** — rename auto-detected "Unknown" producers from the detail panel; names survive page reloads
 - **Consumer/app naming** — rename any consumer or application from the detail panel; custom names persist in localStorage
 - **Related producers view** — selecting a consumer shows all producers feeding into its topics in the detail panel
-- **Topology export** — writes `topology.txt` with producers, consumers, topics, and data flows; auto-updates only when structure changes
+- **SVG topology export** — one-click download of the live Sankey diagram as a standalone SVG with embedded fonts and timestamp
+- **Topology summary export** — writes `topology.txt` with producers, consumers, topics, and data flows; auto-updates only when structure changes
+- **Dynamic card sizing** — Sankey cards auto-size to fit full application/topic names (no text truncation), with per-column width computation
+- **Split detail panel** — scrollable detail area (top 60%) + fixed topics list (bottom 40%) with independent scrolling
+- **Resizable panel** — drag the panel edge to resize; double-click to reset; width persisted in localStorage
 - **Flicker-free live updates** — DocumentFragment double-buffering for atomic DOM swaps (no visible blanking on refresh)
 - **Deterministic layout** — stable node positioning with alphabetical sorting (no shuffling between refreshes)
 - **WebSocket live updates** — real-time topology snapshots pushed to all connected browsers
@@ -193,6 +197,37 @@ docker/
 tests/
   integration_tests.rs        Integration tests
 ```
+
+## Use Cases & Benefits
+
+### Production Cluster Monitoring
+- **Instant topology awareness** — see all producers, topics, and consumers in a single live diagram without reading Kafka configs or documentation
+- **Consumer lag visibility** — identify lagging consumer groups at a glance with color-coded severity badges (green/amber/red) and per-partition heatmaps
+- **Throughput anomaly detection** — spot rate drops or spikes in real time as edges and labels update every poll cycle
+- **Incident triage** — click any node to see its connections, rates, and lag; trace data flow from producer to consumer to understand upstream/downstream impact
+- **On-call dashboards** — deploy on a wall screen for real-time cluster health; the Sankey view provides a high-level overview while the Dashboard view shows detailed metrics
+- **SVG export for post-mortems** — capture the current topology state with one click for inclusion in incident reports and architecture reviews
+
+### Non-Production & Development Environments
+- **Pre-prod validation** — verify new topics, consumers, and producers appear correctly before promoting to production
+- **Load testing visibility** — monitor throughput rates and consumer lag during performance tests to identify bottlenecks
+- **Developer onboarding** — new team members can explore the Kafka topology visually without reading infrastructure documentation
+- **Integration testing** — confirm that all expected data flows are active and rates are non-zero after deploying new services
+- **Environment parity checks** — export topology summaries from dev and prod clusters and compare to identify configuration drift
+
+### Architecture & Planning
+- **Data flow documentation** — the topology diagram serves as a living architecture document that stays current automatically
+- **Capacity planning** — observe throughput rates over time to forecast scaling needs for topics and consumer groups
+- **Dependency mapping** — trace which applications produce and consume from each topic to understand service interdependencies
+- **Migration planning** — visualize the full topology before and after topic restructuring or consumer group changes
+
+### Key Operational Benefits
+- **Zero-config discovery** — no need to register or declare producers/consumers; KFW discovers them from Kafka metadata
+- **No JMX or agents required** — rates computed from watermarks, so no Jolokia jars, JMX ports, or sidecar agents to deploy
+- **Single binary deployment** — the entire dashboard (frontend + backend) ships as one Rust binary with no external files
+- **Runtime reconfiguration** — connect to different clusters or change topic filters from the browser without restarts
+- **Multi-environment support** — point at any Kafka cluster (PLAINTEXT, SSL, SASL) via environment variables or the startup wizard
+- **Low resource footprint** — Rust backend with minimal memory usage; suitable for running alongside production services
 
 ## License
 

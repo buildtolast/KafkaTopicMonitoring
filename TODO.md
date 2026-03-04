@@ -25,8 +25,10 @@
 - [ ] ACL-based producer discovery (kafka-acls --list)
 - [ ] Topic configuration display (retention, cleanup policy)
 - [ ] Dark/light theme toggle
-- [ ] Screenshot / export functionality (SVG/PNG export, JSON topology dump)
-- [ ] Keyboard shortcuts for navigation
+- [x] SVG export functionality (client-side Sankey SVG export with embedded fonts/background/timestamp) ✓ Phase 1.7
+- [ ] PNG export (rasterize SVG or html2canvas)
+- [ ] JSON topology dump export
+- [x] Keyboard shortcuts: Escape key deselects current node ✓ Phase 1.6
 
 ## Phase 5 — Advanced (Future)
 

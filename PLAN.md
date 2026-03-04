@@ -176,6 +176,27 @@
 ### Test Impact
 - 98 tests pass (64 unit + 34 integration) — unchanged
 
+## Phase 1.7 — SVG Export, Dynamic Layout & Panel Restructure (Complete ✓)
+
+### Backend
+- [x] Remove dead backend SVG export code (~450 lines): `export_topology_svg()` and 5 helpers (`format_rate_short`, `format_lag`, `lag_colors`, `truncate_str`, `escape_xml`)
+
+### Frontend
+- [x] Client-side SVG export: `exportTopologySvg()` — clones live Sankey SVG, adds background/fonts/timestamp, strips animations, triggers browser download
+- [x] Export button in topbar (⤓ icon) with tooltip "Export topology as SVG"
+- [x] Dynamic Sankey card widths: `measureTextW()` computes per-column widths
+  - Per-column min/max: apps S(150)–S(280), topics S(145)–S(240)
+  - Dynamic column positioning with flow curve gaps (min S(50))
+  - ViewBox auto-expands when cards are too wide for container
+- [x] Remove canvas topic legend overlay (bottom-right `.topic-legend-panel`)
+- [x] Split detail panel into scrollable detail area (flex: 6) + fixed topics area (flex: 4)
+  - Topics list always rendered in bottom area with independent scrolling
+  - Border separator between detail and topics areas
+- [x] Resizable panel with drag handle, localStorage persistence, double-click reset
+
+### Test Impact
+- 98 tests pass (64 unit + 34 integration) — unchanged
+
 ## Phase 2 — Enhanced Metrics
 
 - [ ] Rolling-window metric storage in SQLite (last N minutes of per-edge rates)
@@ -183,7 +204,7 @@
 - [ ] Incremental `metrics_update` WebSocket messages (lightweight number-only updates)
 - [ ] `topology_diff` WebSocket messages (add/remove nodes/edges without full snapshot)
 - [ ] Partition-level lag data in the detail panel heatmap
-- [ ] Hover-highlight: dim all flows except the hovered one
+- [x] Focus mode: selecting a node dims unrelated flows and highlights connected paths (done in Phase 1.7)
 - [ ] Edge width animation on metric change
 
 ## Phase 3 — Additional Views
@@ -206,8 +227,10 @@ Mockup HTML files exist for all three views:
 - [ ] ACL-based producer discovery (kafka-acls --list)
 - [ ] Topic configuration display (retention, cleanup policy)
 - [ ] Dark/light theme toggle
-- [ ] Screenshot / export functionality (SVG/PNG export, JSON topology dump)
-- [ ] Keyboard shortcuts for navigation
+- [x] SVG export — client-side Sankey export with embedded fonts/background/timestamp (done in Phase 1.7)
+- [ ] PNG export (rasterize SVG or html2canvas)
+- [ ] JSON topology dump export
+- [x] Keyboard shortcuts — Escape key deselects current node (done in Phase 1.6)
 
 ## Phase 5 — Advanced (Future)
 
