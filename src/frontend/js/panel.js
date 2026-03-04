@@ -30,6 +30,8 @@ var Panel = (function() {
     empty.appendChild(el('div', null, 'No node selected'));
     empty.appendChild(el('div', { className: 'pe-hint' }, 'Click a node or card to see details'));
     panel.appendChild(empty);
+    // Always show the topic list
+    renderTopicList(panel, null);
   }
 
   function panelHeader(panel, title, subtitle) {
@@ -39,7 +41,7 @@ var Panel = (function() {
     header.appendChild(el('h3', null, title));
     var closeBtn = el('button', {
       className: 'panel-close',
-      onClick: function() { State.deselectNode(); }
+      onMousedown: function(ev) { ev.preventDefault(); State.deselectNode(); }
     }, '\u00d7');
     header.appendChild(closeBtn);
     wrapper.appendChild(header);
@@ -200,6 +202,44 @@ var Panel = (function() {
       }
     }
 
+    // Allow renaming any non-auto-detected app (consumers, mapped producers)
+    if (!isAuto) {
+      var appNameBox = el('div', { className: 'panel-name-box' });
+      appNameBox.appendChild(el('div', { className: 'pnb-label' }, 'Custom Display Name'));
+      var appNameRow = el('div', { className: 'pnb-row' });
+      var curAppName = State.getAppName(node.id) || '';
+      var appNameInput = el('input', {
+        type: 'text',
+        className: 'pnb-input',
+        placeholder: node.label || node.id.replace('app:', ''),
+        value: curAppName
+      });
+      var appSaveBtn = el('button', { className: 'pnb-save' }, 'Save');
+      var appClearBtn = el('button', { className: 'pnb-clear' }, '\u00d7');
+
+      var capturedAppId = node.id;
+      appSaveBtn.addEventListener('click', function() {
+        var val = appNameInput.value.trim();
+        if (val) State.setAppName(capturedAppId, val);
+      });
+      appClearBtn.addEventListener('click', function() {
+        appNameInput.value = '';
+        State.setAppName(capturedAppId, null);
+      });
+      appNameInput.addEventListener('keydown', function(evt) {
+        if (evt.key === 'Enter') {
+          var val = appNameInput.value.trim();
+          if (val) State.setAppName(capturedAppId, val);
+        }
+      });
+
+      appNameRow.appendChild(appNameInput);
+      appNameRow.appendChild(appSaveBtn);
+      if (curAppName) appNameRow.appendChild(appClearBtn);
+      appNameBox.appendChild(appNameRow);
+      w.appendChild(appNameBox);
+    }
+
     // Rates
     section(w, 'Throughput');
     if (produceRate > 0) row(w, 'Producing', formatRate(produceRate));
@@ -284,43 +324,50 @@ var Panel = (function() {
     }
 
     // All topics — scrollable list at bottom
+    renderTopicList(w, { produced: producedEdges, consumed: consumedEdges });
+  }
+
+  /* ── Shared topic list (shown in all panel states) ── */
+  function renderTopicList(parent, connectedEdges) {
+    var topology = State.topology;
     var allTopics = topology.nodes.filter(function(n) { return n.kind === 'topic'; });
-    if (allTopics.length > 0) {
-      section(w, 'All Topics (' + allTopics.length + ')');
-      var topicList = el('div', { className: 'panel-topic-list' });
+    if (allTopics.length === 0) return;
 
-      // Collect which topics this app is connected to
-      var myTopics = {};
-      if (producedEdges) producedEdges.forEach(function(e) { myTopics[e.target] = 'produce'; });
-      if (consumedEdges) consumedEdges.forEach(function(e) { myTopics[e.source] = 'consume'; });
+    section(parent, 'All Topics (' + allTopics.length + ')');
+    var topicList = el('div', { className: 'panel-topic-list' });
 
-      allTopics.forEach(function(t) {
-        var tc = topicColor(t.id);
-        var tName = t.label || t.id.replace('topic:', '');
-        var inRate = computeTopicInRate(t);
-        var isMine = myTopics[t.id];
-
-        var tRow = el('div', { className: 'ptl-row' + (isMine ? ' ptl-connected' : '') });
-        tRow.appendChild(el('span', { className: 'ptl-dot', style: { background: tc } }));
-        var nameSpan = el('span', { className: 'ptl-name' }, tName);
-        if (isMine) nameSpan.style.color = tc;
-        tRow.appendChild(nameSpan);
-        if (isMine) {
-          var arrow = isMine === 'produce' ? '\u2192' : '\u2190';
-          tRow.appendChild(el('span', { className: 'ptl-dir' }, arrow));
-        }
-        tRow.appendChild(el('span', { className: 'ptl-rate' }, formatRateShort(inRate)));
-
-        // Click to select the topic node
-        (function(topicId) {
-          tRow.addEventListener('click', function() { State.selectNode(topicId); });
-        })(t.id);
-
-        topicList.appendChild(tRow);
-      });
-
-      w.appendChild(topicList);
+    // Build map of connected topics for the selected node
+    var myTopics = {};
+    if (connectedEdges) {
+      if (connectedEdges.produced) connectedEdges.produced.forEach(function(e) { myTopics[e.target] = 'produce'; });
+      if (connectedEdges.consumed) connectedEdges.consumed.forEach(function(e) { myTopics[e.source] = 'consume'; });
     }
+
+    allTopics.forEach(function(t) {
+      var tc = topicColor(t.id);
+      var tName = t.label || t.id.replace('topic:', '');
+      var inRate = computeTopicInRate(t);
+      var isMine = myTopics[t.id];
+
+      var tRow = el('div', { className: 'ptl-row' + (isMine ? ' ptl-connected' : '') });
+      tRow.appendChild(el('span', { className: 'ptl-dot', style: { background: tc } }));
+      var nameSpan = el('span', { className: 'ptl-name' }, tName);
+      if (isMine) nameSpan.style.color = tc;
+      tRow.appendChild(nameSpan);
+      if (isMine) {
+        var arrow = isMine === 'produce' ? '\u2192' : '\u2190';
+        tRow.appendChild(el('span', { className: 'ptl-dir' }, arrow));
+      }
+      tRow.appendChild(el('span', { className: 'ptl-rate' }, formatRateShort(inRate)));
+
+      (function(topicId) {
+        tRow.addEventListener('click', function() { State.selectNode(topicId); });
+      })(t.id);
+
+      topicList.appendChild(tRow);
+    });
+
+    parent.appendChild(topicList);
   }
 
   function renderPanelSparkline(color, gradientId) {

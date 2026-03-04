@@ -4,7 +4,7 @@ use crate::aggregator;
 use crate::api::websocket::{self, WsClients};
 use crate::config::{AppConfig, SharedSecurityConfig};
 use crate::error::KfwError;
-use crate::models::{AppMappingConfig, DashboardState, WsMessage};
+use crate::models::{AppMappingConfig, DashboardState, FlowDirection, NodeKind, TopologyGraph, WsMessage};
 use admin_client::KafkaCollector;
 
 use chrono::Utc;
@@ -79,6 +79,7 @@ pub async fn run_collector(
     let mut interval = time::interval(Duration::from_secs(config.poll_interval_secs));
     let retry_delay = Duration::from_secs(10);
     let mut consecutive_failures: u32 = 0;
+    let mut last_topo_fingerprint: u64 = 0;
 
     loop {
         interval.tick().await;
@@ -156,6 +157,13 @@ pub async fn run_collector(
             dashboard.last_updated = Some(now);
         }
 
+        // Export topology summary to file when structure changes
+        let fp = topology_fingerprint(&topology);
+        if fp != last_topo_fingerprint {
+            export_topology_summary(&topology);
+            last_topo_fingerprint = fp;
+        }
+
         // Broadcast to WebSocket clients
         let msg = WsMessage::TopologySnapshot {
             timestamp: now,
@@ -167,5 +175,226 @@ pub async fn run_collector(
         } else {
             warn!("Failed to serialize topology snapshot for WebSocket broadcast");
         }
+    }
+}
+
+/// Fingerprint of topology structure (node IDs + edge pairs) to detect changes.
+fn topology_fingerprint(topology: &TopologyGraph) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    // Hash node count + IDs + labels
+    topology.nodes.len().hash(&mut hasher);
+    for node in &topology.nodes {
+        node.id.hash(&mut hasher);
+        node.label.hash(&mut hasher);
+    }
+    // Hash edge count + pairs
+    topology.edges.len().hash(&mut hasher);
+    for edge in &topology.edges {
+        edge.source.hash(&mut hasher);
+        edge.target.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Write a human-readable topology summary to `topology.txt`.
+///
+/// Lists all producers, consumers, topics, and their data flow relationships
+/// so the topology can be reviewed offline.
+fn export_topology_summary(topology: &TopologyGraph) {
+    use std::collections::BTreeMap;
+    use std::fmt::Write as FmtWrite;
+
+    let mut out = String::new();
+    let _ = writeln!(out, "# KafkaWorkflow — Topology Summary");
+    let _ = writeln!(out, "# Generated: {}", Utc::now().format("%Y-%m-%d %H:%M:%S UTC"));
+    let _ = writeln!(out);
+
+    // Classify nodes
+    let mut producers: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut consumers: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut topics: BTreeMap<&str, (u32, u32)> = BTreeMap::new(); // name → (partitions, replication)
+
+    for node in &topology.nodes {
+        match node.kind {
+            NodeKind::Topic => {
+                let name = node.id.strip_prefix("topic:").unwrap_or(&node.id);
+                let partitions = node.metadata.partitions.unwrap_or(0);
+                let replication = node.metadata.replication.unwrap_or(0);
+                topics.insert(name, (partitions, replication));
+            }
+            NodeKind::App => {
+                // Will classify as producer/consumer based on edges below
+            }
+        }
+    }
+
+    // Build node label map and classify apps by role
+    let label_map: BTreeMap<&str, &str> = topology
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::App)
+        .map(|n| (n.id.as_str(), n.label.as_str()))
+        .collect();
+
+    for edge in &topology.edges {
+        match edge.direction {
+            FlowDirection::Produce => {
+                if let Some(&label) = label_map.get(edge.source.as_str()) {
+                    producers.insert(&edge.source, label);
+                }
+            }
+            FlowDirection::Consume => {
+                if let Some(&label) = label_map.get(edge.target.as_str()) {
+                    consumers.insert(&edge.target, label);
+                }
+            }
+        }
+    }
+
+    // ── Producers ──
+    let _ = writeln!(out, "## Producers ({})", producers.len());
+    let _ = writeln!(out);
+    for (id, label) in &producers {
+        let app_id = id.strip_prefix("app:").unwrap_or(id);
+        let is_auto = topology
+            .nodes
+            .iter()
+            .any(|n| n.id == *id && n.metadata.auto_detected);
+        let tag = if is_auto { " [auto-detected]" } else { "" };
+        let _ = writeln!(out, "  - {}{}", label, tag);
+        if *label != app_id {
+            let _ = writeln!(out, "    id: {}", app_id);
+        }
+        // List topics this producer writes to
+        let mut produced_topics: Vec<(&str, f64)> = topology
+            .edges
+            .iter()
+            .filter(|e| e.source == *id && e.direction == FlowDirection::Produce)
+            .map(|e| {
+                let t = e.target.strip_prefix("topic:").unwrap_or(&e.target);
+                (t, e.metrics.messages_per_sec)
+            })
+            .collect();
+        produced_topics.sort_by(|a, b| a.0.cmp(b.0));
+        for (topic, rate) in &produced_topics {
+            let _ = writeln!(out, "    → {} ({:.0} msg/s)", topic, rate);
+        }
+    }
+    let _ = writeln!(out);
+
+    // ── Consumers ──
+    let _ = writeln!(out, "## Consumers ({})", consumers.len());
+    let _ = writeln!(out);
+    for (id, label) in &consumers {
+        let app_id = id.strip_prefix("app:").unwrap_or(id);
+        let _ = writeln!(out, "  - {}", label);
+        if *label != app_id {
+            let _ = writeln!(out, "    id: {}", app_id);
+        }
+        // List consumer groups
+        if let Some(node) = topology.nodes.iter().find(|n| n.id == *id) {
+            if !node.metadata.consumer_groups.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "    groups: {}",
+                    node.metadata.consumer_groups.join(", ")
+                );
+            }
+        }
+        // List topics this consumer reads from
+        let mut consumed_topics: Vec<(&str, f64, u64)> = topology
+            .edges
+            .iter()
+            .filter(|e| e.target == *id && e.direction == FlowDirection::Consume)
+            .map(|e| {
+                let t = e.source.strip_prefix("topic:").unwrap_or(&e.source);
+                (t, e.metrics.messages_per_sec, e.metrics.lag.unwrap_or(0))
+            })
+            .collect();
+        consumed_topics.sort_by(|a, b| a.0.cmp(b.0));
+        for (topic, rate, lag) in &consumed_topics {
+            let lag_str = if *lag > 0 {
+                format!(", lag {}", lag)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(out, "    ← {} ({:.0} msg/s{})", topic, rate, lag_str);
+        }
+    }
+    let _ = writeln!(out);
+
+    // ── Topics ──
+    let _ = writeln!(out, "## Topics ({})", topics.len());
+    let _ = writeln!(out);
+    for (name, (partitions, replication)) in &topics {
+        let _ = writeln!(
+            out,
+            "  - {} (partitions: {}, replication: {})",
+            name, partitions, replication
+        );
+        // List producers → topic
+        let mut prods: Vec<&str> = topology
+            .edges
+            .iter()
+            .filter(|e| {
+                e.direction == FlowDirection::Produce
+                    && e.target == format!("topic:{}", name)
+            })
+            .filter_map(|e| label_map.get(e.source.as_str()).copied())
+            .collect();
+        prods.sort();
+        prods.dedup();
+        // List topic → consumers
+        let mut cons: Vec<&str> = topology
+            .edges
+            .iter()
+            .filter(|e| {
+                e.direction == FlowDirection::Consume
+                    && e.source == format!("topic:{}", name)
+            })
+            .filter_map(|e| label_map.get(e.target.as_str()).copied())
+            .collect();
+        cons.sort();
+        cons.dedup();
+        if !prods.is_empty() {
+            let _ = writeln!(out, "    producers: {}", prods.join(", "));
+        }
+        if !cons.is_empty() {
+            let _ = writeln!(out, "    consumers: {}", cons.join(", "));
+        }
+    }
+    let _ = writeln!(out);
+
+    // ── Data Flows ──
+    let _ = writeln!(out, "## Data Flows");
+    let _ = writeln!(out);
+    for (id, label) in &producers {
+        let produced: Vec<_> = topology
+            .edges
+            .iter()
+            .filter(|e| e.source == *id && e.direction == FlowDirection::Produce)
+            .collect();
+        for pe in &produced {
+            let topic = pe.target.strip_prefix("topic:").unwrap_or(&pe.target);
+            // Find consumers of this topic
+            let topic_consumers: Vec<&str> = topology
+                .edges
+                .iter()
+                .filter(|e| e.source == pe.target && e.direction == FlowDirection::Consume)
+                .filter_map(|e| label_map.get(e.target.as_str()).copied())
+                .collect();
+            for cons in &topic_consumers {
+                let _ = writeln!(out, "  {} → [{}] → {}", label, topic, cons);
+            }
+            if topic_consumers.is_empty() {
+                let _ = writeln!(out, "  {} → [{}] → (no consumers)", label, topic);
+            }
+        }
+    }
+
+    if let Err(e) = std::fs::write("topology.txt", &out) {
+        warn!("Failed to write topology.txt: {}", e);
     }
 }

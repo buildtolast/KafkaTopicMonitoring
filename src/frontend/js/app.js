@@ -25,6 +25,10 @@ var App = (function() {
       rerender(topo);
       updateTopbarStats(topo);
       updateTopicLegend(topo);
+      // Re-render detail panel so it stays in sync (e.g. after producer rename/merge)
+      if (State.selectedNode) {
+        Panel.render(State.selectedNode, topo);
+      }
     });
 
     State.on('viewChanged', function(view) {
@@ -48,6 +52,13 @@ var App = (function() {
 
     State.on('connectionChanged', function(connected) {
       updateConnectionStatus(connected);
+    });
+
+    // Escape key deselects the current node
+    document.addEventListener('keydown', function(ev) {
+      if (ev.key === 'Escape' && State.selectedNode) {
+        State.deselectNode();
+      }
     });
 
     // Fetch current broker config

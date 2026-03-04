@@ -153,6 +153,29 @@
 ### Test Impact
 - 98 tests pass (64 unit + 34 integration) — up from 78
 
+## Phase 1.6 — Rate Fixes, Topology Export & Naming (Complete ✓)
+
+### Backend
+- [x] Fix stale rates: collector now inserts zero-rate entries for all known topics (not just active ones)
+- [x] Fix topology builder: always update edge rates including zero (removed `> 0.0` guards)
+- [x] Fix app aggregate rates: clear to `None` when zero instead of keeping stale values
+- [x] Topology export: `export_topology_summary()` writes human-readable `topology.txt` on disk
+- [x] Change detection: `topology_fingerprint()` using DefaultHasher — only exports when structure changes
+- [x] 10s retry delay when Kafka broker is unavailable (was spamming every tick)
+
+### Frontend
+- [x] Fix producer rename hang: re-render panel in `topologyChanged` handler to stay in sync
+- [x] Fix deselect after merge: auto-deselect if selected node was removed by producer merge
+- [x] Fix X button unreliable: changed click to mousedown events (race condition with DOM replacement)
+- [x] Escape key deselects current node
+- [x] Consumer/app name editing: `kfw_app_names` localStorage, `setAppName()`/`getAppName()` API
+- [x] Always-visible topics list: detail panel shows topics even when no node is selected
+- [x] Sticky producer re-injection uses 0 rate instead of cached stale value
+- [x] Auto-detected producer SVG badge changed from `?` to `P`
+
+### Test Impact
+- 98 tests pass (64 unit + 34 integration) — unchanged
+
 ## Phase 2 — Enhanced Metrics
 
 - [ ] Rolling-window metric storage in SQLite (last N minutes of per-edge rates)
@@ -240,7 +263,7 @@ When adding a new feature, check:
 ## Later Enhancements (Backlog)
 
 ### Producer Detection & Naming
-- [ ] Merge auto-detected producers when user assigns the same name to multiple topics (unify into single app node)
+- [x] Merge auto-detected producers when user assigns the same name to multiple topics (unify into single app node)
 - [ ] Bulk rename: allow renaming all auto-detected producers from a settings panel
 - [ ] Export/import producer name mappings (JSON download/upload)
 - [ ] Promote user-assigned names to `app-mappings.yaml` entries via API

@@ -290,7 +290,7 @@ pub fn build_topology(
         let topic_id = format!("topic:{}", topic.name);
 
         // Produce edges (App → Topic): split messages_in among producers
-        if topic_rates.messages_in_per_sec > 0.0 {
+        {
             let produce_indices: Vec<usize> = edges
                 .iter()
                 .enumerate()
@@ -300,12 +300,7 @@ pub fn build_topology(
                 .map(|(i, _)| i)
                 .collect();
 
-            // Only distribute if no edge already has rates
-            let has_rates = produce_indices
-                .iter()
-                .any(|&i| edges[i].metrics.messages_per_sec > 0.0);
-
-            if !has_rates && !produce_indices.is_empty() {
+            if !produce_indices.is_empty() {
                 let n = produce_indices.len() as f64;
                 let msg_rate = topic_rates.messages_in_per_sec / n;
                 let byte_rate = topic_rates.bytes_in_per_sec / n;
@@ -317,7 +312,7 @@ pub fn build_topology(
         }
 
         // Consume edges (Topic → App): distribute evenly across consumers.
-        if topic_rates.messages_in_per_sec > 0.0 {
+        {
             let consume_indices: Vec<usize> = edges
                 .iter()
                 .enumerate()
@@ -327,11 +322,7 @@ pub fn build_topology(
                 .map(|(i, _)| i)
                 .collect();
 
-            let has_rates = consume_indices
-                .iter()
-                .any(|&i| edges[i].metrics.messages_per_sec > 0.0);
-
-            if !has_rates && !consume_indices.is_empty() {
+            if !consume_indices.is_empty() {
                 let n = consume_indices.len() as f64;
                 let msg_rate = topic_rates.messages_in_per_sec / n;
                 let byte_rate = if topic_rates.bytes_out_per_sec > 0.0 {
@@ -363,12 +354,16 @@ pub fn build_topology(
             .map(|e| e.metrics.messages_per_sec)
             .sum();
 
-        if produce_rate > 0.0 {
-            node.metadata.total_produce_rate = Some(produce_rate);
-        }
-        if consume_rate > 0.0 {
-            node.metadata.total_consume_rate = Some(consume_rate);
-        }
+        node.metadata.total_produce_rate = if produce_rate > 0.0 {
+            Some(produce_rate)
+        } else {
+            None
+        };
+        node.metadata.total_consume_rate = if consume_rate > 0.0 {
+            Some(consume_rate)
+        } else {
+            None
+        };
     }
 
     // --- 7. Sort for deterministic output ---

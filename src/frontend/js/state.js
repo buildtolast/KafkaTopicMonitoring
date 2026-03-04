@@ -24,6 +24,17 @@ var State = (function() {
     catch(e) {}
   }
 
+  /* ── User-assigned consumer/app names (appId → custom name) ── */
+  var APP_NAMES_KEY = 'kfw_app_names';
+  function loadAppNames() {
+    try { return JSON.parse(localStorage.getItem(APP_NAMES_KEY)) || {}; }
+    catch(e) { return {}; }
+  }
+  function saveAppNames(names) {
+    try { localStorage.setItem(APP_NAMES_KEY, JSON.stringify(names)); }
+    catch(e) {}
+  }
+
   // Merge auto-detected producers that share the same label
   function mergeAutoProducers(nodes, edges) {
     var autoByLabel = {};
@@ -152,13 +163,22 @@ var State = (function() {
           source: entry.nodeId,
           target: 'topic:' + invTopic,
           direction: 'produce',
-          metrics: { messages_per_sec: entry.lastRate || 0, bytes_per_sec: 0, lag: null, partitions: [] }
+          metrics: { messages_per_sec: 0, bytes_per_sec: 0, lag: null, partitions: [] }
         });
       }
 
       if (invChanged) saveProducerInventory(inventory);
 
-      // 5. Merge auto-detected producers that share the same user-assigned name
+      // 5. Apply user-assigned app names (consumers and non-auto producers)
+      var appNames = loadAppNames();
+      for (var ani = 0; ani < nodes.length; ani++) {
+        var an = nodes[ani];
+        if (an.kind === 'app' && appNames[an.id]) {
+          an.label = appNames[an.id];
+        }
+      }
+
+      // 6. Merge auto-detected producers that share the same user-assigned name
       var merged = mergeAutoProducers(nodes, edges);
       nodes = merged.nodes;
       edges = merged.edges;
@@ -251,12 +271,45 @@ var State = (function() {
       // Merge producers that now share the same name
       var merged = mergeAutoProducers(topoNodes, topoEdges);
       state.topology = { nodes: merged.nodes, edges: merged.edges };
+      // If selected node was removed by merge, deselect it
+      if (state.selectedNode) {
+        var found = false;
+        for (var si = 0; si < merged.nodes.length; si++) {
+          if (merged.nodes[si].id === state.selectedNode) { found = true; break; }
+        }
+        if (!found) state.selectedNode = null;
+      }
       state.emit('topologyChanged', state.topology);
     },
 
     getProducerName: function(topic) {
       var names = loadProducerNames();
       return names[topic] || null;
+    },
+
+    /* ── App/consumer naming ── */
+    setAppName: function(appId, name) {
+      var names = loadAppNames();
+      if (name) {
+        names[appId] = name;
+      } else {
+        delete names[appId];
+      }
+      saveAppNames(names);
+      // Re-apply to current topology
+      var topo = state.topology;
+      for (var i = 0; i < topo.nodes.length; i++) {
+        if (topo.nodes[i].id === appId) {
+          topo.nodes[i].label = name || topo.nodes[i].id.replace('app:', '');
+        }
+      }
+      state.topology = { nodes: topo.nodes, edges: topo.edges };
+      state.emit('topologyChanged', state.topology);
+    },
+
+    getAppName: function(appId) {
+      var names = loadAppNames();
+      return names[appId] || null;
     },
 
     /* ── Derived helpers ── */

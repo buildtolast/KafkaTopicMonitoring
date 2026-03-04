@@ -13,12 +13,15 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 - **Automatic producer detection** — discovers unmapped producers via watermark activity on orphan topics
 - **Sticky producer inventory** — auto-detected producers persist in localStorage across refreshes even when rates drop to zero
 - **User-assigned producer names** — rename auto-detected "Unknown" producers from the detail panel; names survive page reloads
+- **Consumer/app naming** — rename any consumer or application from the detail panel; custom names persist in localStorage
 - **Related producers view** — selecting a consumer shows all producers feeding into its topics in the detail panel
+- **Topology export** — writes `topology.txt` with producers, consumers, topics, and data flows; auto-updates only when structure changes
 - **Flicker-free live updates** — DocumentFragment double-buffering for atomic DOM swaps (no visible blanking on refresh)
 - **Deterministic layout** — stable node positioning with alphabetical sorting (no shuffling between refreshes)
 - **WebSocket live updates** — real-time topology snapshots pushed to all connected browsers
 - **Startup wizard** — first-launch modal with topology flow logo, broker connection form, and topic selection before the dashboard loads
 - **Runtime broker configuration** — change Kafka connections and topic filters from the browser without restarting
+- **Keyboard shortcuts** — Escape key deselects the current node
 - **Embedded frontend** — single binary with no external static files
 - **SASL/SSL support** — PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL with PLAIN/SCRAM authentication
 

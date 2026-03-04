@@ -229,18 +229,20 @@ impl KafkaCollector {
                         }
                     }
 
-                    if total_delta > 0 {
-                        rates.insert(
-                            topic_name.clone(),
-                            TopicRates {
-                                messages_in_per_sec: total_delta as f64 / elapsed,
-                                // We don't have byte-level data from watermarks,
-                                // so leave byte rates at 0.
-                                bytes_in_per_sec: 0.0,
-                                bytes_out_per_sec: 0.0,
+                    rates.insert(
+                        topic_name.clone(),
+                        TopicRates {
+                            messages_in_per_sec: if total_delta > 0 {
+                                total_delta as f64 / elapsed
+                            } else {
+                                0.0
                             },
-                        );
-                    }
+                            // We don't have byte-level data from watermarks,
+                            // so leave byte rates at 0.
+                            bytes_in_per_sec: 0.0,
+                            bytes_out_per_sec: 0.0,
+                        },
+                    );
                 }
             }
         }

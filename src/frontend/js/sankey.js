@@ -700,8 +700,9 @@ var Sankey = (function() {
         '<span class="sfb-name">' + focusName + '</span>' +
         '<span class="sfb-count">' + connCount + ' connected</span>' +
         '<button class="sfb-clear" title="Show all nodes">✕ Show all</button>';
-      focusBar.querySelector('.sfb-clear').addEventListener('click', function(ev) {
+      focusBar.querySelector('.sfb-clear').addEventListener('mousedown', function(ev) {
         ev.stopPropagation();
+        ev.preventDefault();
         State.deselectNode();
       });
       frag.appendChild(focusBar);
