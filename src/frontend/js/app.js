@@ -110,6 +110,15 @@ var App = (function() {
     live.appendChild(document.createTextNode('LIVE'));
     topbar.appendChild(live);
 
+    // Export SVG button
+    var exportBtn = el('button', {
+      className: 'topbar-gear',
+      id: 'topbar-export',
+      title: 'Export topology as SVG',
+      onClick: function() { exportTopologySvg(); }
+    }, '\u2913');
+    topbar.appendChild(exportBtn);
+
     // Gear icon (broker settings)
     var gear = el('button', {
       className: 'topbar-gear',
@@ -344,6 +353,75 @@ var App = (function() {
     } catch(e) {
       callback(null);
     }
+  }
+
+  /* ── Export topology as standalone SVG ── */
+  function exportTopologySvg() {
+    var svgEl = document.querySelector('.sankey-svg');
+    if (!svgEl) {
+      // Fallback: if in dashboard view, temporarily render sankey offscreen
+      alert('Switch to Sankey view to export the topology diagram.');
+      return;
+    }
+
+    // Clone the SVG so we don't mutate the live one
+    var clone = svgEl.cloneNode(true);
+
+    // Ensure xmlns
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+
+    // Get viewBox dimensions
+    var vb = clone.getAttribute('viewBox');
+    var parts = vb ? vb.split(/\s+/) : [0, 0, 1200, 600];
+    var vbW = parseFloat(parts[2]) || 1200;
+    var vbH = parseFloat(parts[3]) || 600;
+
+    // Insert background rect as first child
+    var bgRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bgRect.setAttribute('width', vbW);
+    bgRect.setAttribute('height', vbH);
+    bgRect.setAttribute('fill', '#0a0a1a');
+    clone.insertBefore(bgRect, clone.firstChild);
+
+    // Add embedded font style
+    var styleEl = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    styleEl.textContent = 'text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }';
+    clone.insertBefore(styleEl, clone.firstChild);
+
+    // Add timestamp watermark at bottom
+    var tsText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    tsText.setAttribute('x', vbW / 2);
+    tsText.setAttribute('y', vbH - 8);
+    tsText.setAttribute('fill', '#334155');
+    tsText.setAttribute('font-size', '10');
+    tsText.setAttribute('text-anchor', 'middle');
+    tsText.textContent = 'KafkaWorkflow Topology \u2014 ' + new Date().toISOString().replace('T', ' ').replace(/\.\d+Z/, ' UTC');
+    clone.appendChild(tsText);
+
+    // Remove animation classes and interactive styles
+    var animated = clone.querySelectorAll('.flow-line, .flow-line-fast');
+    for (var ai = 0; ai < animated.length; ai++) {
+      animated[ai].classList.remove('flow-line', 'flow-line-fast');
+    }
+
+    // Remove focus bar if present
+    var focusBar = clone.querySelector('.sankey-focus-bar');
+    if (focusBar) focusBar.parentNode.removeChild(focusBar);
+
+    // Serialize and download
+    var serializer = new XMLSerializer();
+    var svgStr = '<?xml version="1.0" encoding="UTF-8"?>\n' + serializer.serializeToString(clone);
+    var blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+
+    var a = document.createElement('a');
+    a.href = url;
+    var ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    a.download = 'topology-' + ts + '.svg';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 5000);
   }
 
   return {
