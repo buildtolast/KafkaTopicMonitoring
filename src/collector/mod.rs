@@ -133,10 +133,11 @@ pub async fn run_collector(
 
     let retry_delay = Duration::from_secs(10);
 
-    // Try creating the initial Kafka collector in a retry loop so the
-    // HTTP server can start immediately and show progress to the UI.
-    // After creating the consumer, verify connectivity by fetching metadata
-    // (this catches bad SASL credentials, unreachable brokers, etc.).
+    // Try creating the initial Kafka collector in a retry loop.
+    // Both KafkaCollector::new() and verify_connection() are synchronous
+    // blocking calls (rdkafka FFI / SSL handshakes), so they MUST run on
+    // spawn_blocking to avoid starving the tokio runtime — otherwise the
+    // HTTP server can't start and the UI won't load.
     let mut kafka_collector;
     let mut init_attempts = 0u32;
     loop {
@@ -147,8 +148,15 @@ pub async fn run_collector(
             Some("Initializing connection"),
         );
 
-        match KafkaCollector::new(&config) {
-            Ok(c) => {
+        // Yield to let the HTTP server start, then create consumer on blocking thread
+        tokio::task::yield_now().await;
+        let cfg = config.clone();
+        let create_result = tokio::task::spawn_blocking(move || {
+            KafkaCollector::new(&cfg)
+        }).await;
+
+        match create_result {
+            Ok(Ok(c)) => {
                 // Consumer created — now verify credentials + connectivity
                 // by fetching cluster metadata (first real broker round-trip).
                 broadcast_status(
@@ -158,11 +166,16 @@ pub async fn run_collector(
                     Some(&format!("Connecting to {}", config.kafka_bootstrap_servers)),
                 );
 
-                match c.verify_connection() {
-                    Ok((brokers, topics)) => {
+                let verify_result = tokio::task::spawn_blocking(move || {
+                    let result = c.verify_connection();
+                    (c, result)
+                }).await;
+
+                match verify_result {
+                    Ok((c, Ok((broker_count, topic_count)))) => {
                         info!(
                             "Broker connection verified: {} broker(s), {} topic(s) on {}",
-                            brokers, topics, config.kafka_bootstrap_servers
+                            broker_count, topic_count, config.kafka_bootstrap_servers
                         );
                         if config.kafka_security_protocol != "PLAINTEXT" {
                             info!(
@@ -175,12 +188,12 @@ pub async fn run_collector(
                             &ws_clients,
                             "Connected",
                             3, 3,
-                            Some(&format!("{} broker(s), {} topic(s)", brokers, topics)),
+                            Some(&format!("{} broker(s), {} topic(s)", broker_count, topic_count)),
                         );
                         kafka_collector = c;
                         break;
                     }
-                    Err(e) => {
+                    Ok((_c, Err(e))) => {
                         init_attempts += 1;
                         let err_str = e.to_string();
                         let is_auth = err_str.to_lowercase().contains("authentication")
@@ -206,9 +219,14 @@ pub async fn run_collector(
                         );
                         time::sleep(retry_delay).await;
                     }
+                    Err(e) => {
+                        init_attempts += 1;
+                        warn!("Verify connection task panicked: {}", e);
+                        time::sleep(retry_delay).await;
+                    }
                 }
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 init_attempts += 1;
                 let err_str = e.to_string();
                 if init_attempts == 1 {
@@ -221,6 +239,11 @@ pub async fn run_collector(
                     &ws_clients,
                     &[format!("Kafka consumer creation failed: {}", err_str)],
                 );
+                time::sleep(retry_delay).await;
+            }
+            Err(e) => {
+                init_attempts += 1;
+                warn!("Kafka consumer creation task panicked: {}", e);
                 time::sleep(retry_delay).await;
             }
         }
