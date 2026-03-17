@@ -11,7 +11,24 @@ use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::Offset;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
+
+/// Timeout for individual watermark fetches (per-partition).
+/// Kept short since once connected, broker responses are fast.
+const WATERMARK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Timeout for committed offset queries (per-group, all partitions at once).
+const COMMITTED_OFFSET_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Timeout for metadata fetch (cluster-wide).
+const METADATA_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Timeout for group list fetch.
+const GROUP_LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Cached high watermarks for all topic-partitions.
+/// Fetched once per poll cycle and reused for both rate computation and lag queries.
+type WatermarkCache = HashMap<String, HashMap<i32, i64>>;
 
 /// Apply SASL/SSL security settings to an rdkafka ClientConfig.
 pub fn apply_security(config: &mut ClientConfig, security: &SecurityConfig) {
@@ -58,6 +75,17 @@ fn apply_consumer_settings(config: &mut ClientConfig) {
 ///
 /// Also computes per-topic throughput rates by diffing high watermarks
 /// between successive polls (no JMX/Jolokia required).
+///
+/// ## Performance
+///
+/// Watermarks are fetched **once** per poll cycle into a shared cache and
+/// reused for both rate computation and consumer-group lag queries.  This
+/// eliminates the O(groups × partitions) redundant watermark fetches that
+/// made cloud-hosted clusters (Confluent Cloud) painfully slow.
+///
+/// Per-group lag queries still need a temporary consumer with the target
+/// group's `group.id` (to call `committed_offsets`), but each consumer is
+/// cached and reused across polls to avoid repeated SSL handshakes.
 pub struct KafkaCollector {
     consumer: BaseConsumer,
     /// Base client config (without group.id) for creating per-group consumers.
@@ -66,6 +94,9 @@ pub struct KafkaCollector {
     prev_watermarks: HashMap<String, HashMap<i32, i64>>,
     /// Timestamp of the previous poll.
     prev_poll_time: Option<Instant>,
+    /// Cached per-group consumers to avoid repeated SSL handshakes.
+    /// Key: group_id, Value: BaseConsumer configured with that group.id.
+    group_consumers: HashMap<String, BaseConsumer>,
 }
 
 impl KafkaCollector {
@@ -105,6 +136,7 @@ impl KafkaCollector {
             base_client_config: client_config,
             prev_watermarks: HashMap::new(),
             prev_poll_time: None,
+            group_consumers: HashMap::new(),
         })
     }
 
@@ -119,10 +151,18 @@ impl KafkaCollector {
     /// Collect a snapshot, optionally filtering to only the specified topics.
     ///
     /// If `topic_filter` is empty, all non-internal topics are included.
+    ///
+    /// ## Performance
+    ///
+    /// Watermarks are fetched once upfront and shared between rate computation
+    /// and all consumer-group lag queries.  Per-group consumers are cached
+    /// across polls to avoid repeated SSL handshakes.
     pub async fn collect_filtered(
         &mut self,
         topic_filter: &HashSet<String>,
     ) -> Result<KafkaSnapshot> {
+        let poll_start = Instant::now();
+
         let metadata = self.fetch_metadata()?;
         let mut topics = self.extract_topics(&metadata);
 
@@ -131,8 +171,21 @@ impl KafkaCollector {
             topics.retain(|t| topic_filter.contains(&t.name));
         }
 
-        let consumer_groups = self.collect_consumer_groups(&topics).await?;
-        let topic_rates = self.compute_topic_rates(&topics);
+        // Fetch watermarks ONCE for all topics — reused by rates + lag
+        let watermarks = self.fetch_all_watermarks(&topics);
+        let watermark_duration = poll_start.elapsed();
+
+        let topic_rates = self.compute_topic_rates_from_cache(&watermarks);
+        let consumer_groups = self.collect_consumer_groups(&topics, &watermarks).await?;
+
+        let total_partitions: u32 = topics.iter().map(|t| t.partitions).sum();
+        debug!(
+            "Poll complete: {} topics, {} partitions, watermarks in {:.1}s, total {:.1}s",
+            topics.len(),
+            total_partitions,
+            watermark_duration.as_secs_f64(),
+            poll_start.elapsed().as_secs_f64(),
+        );
 
         Ok(KafkaSnapshot {
             topics,
@@ -160,7 +213,7 @@ impl KafkaCollector {
     fn fetch_metadata(&self) -> Result<Metadata> {
         let metadata = self
             .consumer
-            .fetch_metadata(None, Duration::from_secs(30))
+            .fetch_metadata(None, METADATA_TIMEOUT)
             .map_err(|e| KfwError::Kafka(format!("Failed to fetch metadata: {}", e)))?;
         Ok(metadata)
     }
@@ -183,45 +236,69 @@ impl KafkaCollector {
             .collect()
     }
 
-    /// Compute per-topic throughput rates from watermark diffs.
+    /// Fetch high watermarks for every partition of every topic in a single pass.
     ///
-    /// Fetches high watermarks for every partition of every topic, then computes
-    /// the message rate from the delta since the last poll.  On the first poll
-    /// (no previous data), returns empty rates.
-    fn compute_topic_rates(&mut self, topics: &[TopicInfo]) -> HashMap<String, TopicRates> {
-        let now = Instant::now();
-        let mut current_watermarks: HashMap<String, HashMap<i32, i64>> = HashMap::new();
-        let mut rates: HashMap<String, TopicRates> = HashMap::new();
+    /// Returns the watermark cache (topic → partition → high_offset).
+    /// Individual partition failures are logged and skipped (non-fatal).
+    fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> WatermarkCache {
+        let mut watermarks: WatermarkCache = HashMap::new();
+        let mut fetched = 0u32;
+        let mut failed = 0u32;
 
-        // Fetch current high watermarks for all topics
         for topic in topics {
             let mut partition_watermarks: HashMap<i32, i64> = HashMap::new();
 
             for p in 0..topic.partitions {
                 match self
                     .consumer
-                    .fetch_watermarks(&topic.name, p as i32, Duration::from_secs(5))
+                    .fetch_watermarks(&topic.name, p as i32, WATERMARK_TIMEOUT)
                 {
                     Ok((_low, high)) => {
                         partition_watermarks.insert(p as i32, high);
+                        fetched += 1;
                     }
                     Err(e) => {
                         debug!(
                             "Could not fetch watermarks for {}:{}: {}",
                             topic.name, p, e
                         );
+                        failed += 1;
                     }
                 }
             }
 
-            current_watermarks.insert(topic.name.clone(), partition_watermarks);
+            watermarks.insert(topic.name.clone(), partition_watermarks);
         }
+
+        if failed > 0 {
+            warn!(
+                "Watermark fetch: {}/{} partitions succeeded ({} failed)",
+                fetched,
+                fetched + failed,
+                failed
+            );
+        }
+
+        watermarks
+    }
+
+    /// Compute per-topic throughput rates from a pre-fetched watermark cache.
+    ///
+    /// Compares current watermarks against the previous poll's snapshot to
+    /// derive message rates.  On the first poll (no previous data), returns
+    /// empty rates and stores the baseline.
+    fn compute_topic_rates_from_cache(
+        &mut self,
+        current_watermarks: &WatermarkCache,
+    ) -> HashMap<String, TopicRates> {
+        let now = Instant::now();
+        let mut rates: HashMap<String, TopicRates> = HashMap::new();
 
         // Compute rates from deltas (skip if no previous snapshot)
         if let Some(prev_time) = self.prev_poll_time {
             let elapsed = now.duration_since(prev_time).as_secs_f64();
             if elapsed > 0.0 {
-                for (topic_name, curr_partitions) in &current_watermarks {
+                for (topic_name, curr_partitions) in current_watermarks {
                     let prev_partitions = match self.prev_watermarks.get(topic_name) {
                         Some(p) => p,
                         None => continue,
@@ -256,24 +333,29 @@ impl KafkaCollector {
         }
 
         // Store current state for next poll
-        self.prev_watermarks = current_watermarks;
+        self.prev_watermarks = current_watermarks.clone();
         self.prev_poll_time = Some(now);
 
         rates
     }
 
     /// Discover and describe all consumer groups, compute per-topic lag.
+    ///
+    /// Uses the shared watermark cache for lag computation instead of
+    /// re-fetching watermarks per group.
     async fn collect_consumer_groups(
-        &self,
+        &mut self,
         topics: &[TopicInfo],
+        watermarks: &WatermarkCache,
     ) -> Result<Vec<ConsumerGroupInfo>> {
         // List all consumer groups
         let group_list = self
             .consumer
-            .fetch_group_list(None, Duration::from_secs(10))
+            .fetch_group_list(None, GROUP_LIST_TIMEOUT)
             .map_err(|e| KfwError::Kafka(format!("Failed to list consumer groups: {}", e)))?;
 
         let mut groups = Vec::new();
+        let mut active_group_ids: HashSet<String> = HashSet::new();
 
         for group in group_list.groups() {
             let group_id = group.name().to_string();
@@ -283,6 +365,7 @@ impl KafkaCollector {
                 continue;
             }
 
+            active_group_ids.insert(group_id.clone());
             debug!("Collecting consumer group: {}", group_id);
 
             // Extract members from the group metadata
@@ -308,8 +391,8 @@ impl KafkaCollector {
                 })
                 .collect();
 
-            // Compute lag per topic-partition for this group
-            let topic_lags = self.compute_group_lag(&group_id, topics);
+            // Compute lag using cached watermarks (no extra broker calls)
+            let topic_lags = self.compute_group_lag_cached(&group_id, topics, watermarks);
 
             groups.push(ConsumerGroupInfo {
                 group_id,
@@ -318,39 +401,69 @@ impl KafkaCollector {
             });
         }
 
+        // Evict cached consumers for groups that no longer exist
+        let stale: Vec<String> = self
+            .group_consumers
+            .keys()
+            .filter(|id| !active_group_ids.contains(*id))
+            .cloned()
+            .collect();
+        for id in &stale {
+            debug!("Evicting cached consumer for departed group: {}", id);
+            self.group_consumers.remove(id);
+        }
+        if !stale.is_empty() {
+            info!("Evicted {} stale group consumer(s)", stale.len());
+        }
+
         Ok(groups)
     }
 
-    /// Compute consumer lag for a group across all known topics.
+    /// Get or create a cached consumer for a specific consumer group.
     ///
-    /// Creates a temporary BaseConsumer with the target group's `group.id` so
-    /// that `committed_offsets()` returns *that* group's committed positions,
-    /// then compares against the high watermark for each partition.
+    /// Consumers are cached to avoid the SSL handshake cost on every poll
+    /// (significant for cloud-hosted Kafka like Confluent Cloud).
+    fn get_or_create_group_consumer(&mut self, group_id: &str) -> Option<&BaseConsumer> {
+        if !self.group_consumers.contains_key(group_id) {
+            let mut group_config = self.base_client_config.clone();
+            group_config.set("group.id", group_id);
+            group_config.set("client.id", &format!("kfw-lag-{}", group_id));
+            apply_consumer_settings(&mut group_config);
+
+            match group_config.create::<BaseConsumer>() {
+                Ok(c) => {
+                    debug!("Created and cached consumer for group: {}", group_id);
+                    self.group_consumers.insert(group_id.to_string(), c);
+                }
+                Err(e) => {
+                    warn!(
+                        "Could not create consumer for group {} lag query: {}",
+                        group_id, e
+                    );
+                    return None;
+                }
+            }
+        }
+        self.group_consumers.get(group_id)
+    }
+
+    /// Compute consumer lag for a group using the shared watermark cache.
+    ///
+    /// Only fetches **committed offsets** from the broker (one call per group).
+    /// Watermarks come from the pre-fetched cache — no extra broker round-trips.
     ///
     /// Returns empty map on error (non-fatal).
-    fn compute_group_lag(
-        &self,
+    fn compute_group_lag_cached(
+        &mut self,
         group_id: &str,
         topics: &[TopicInfo],
+        watermarks: &WatermarkCache,
     ) -> HashMap<String, HashMap<u32, u64>> {
         let mut result: HashMap<String, HashMap<u32, u64>> = HashMap::new();
 
-        // Create a temporary consumer with the target group's ID so that
-        // committed_offsets() queries the correct consumer group.
-        let mut group_config = self.base_client_config.clone();
-        group_config.set("group.id", group_id);
-        group_config.set("client.id", &format!("kfw-lag-{}", group_id));
-        apply_consumer_settings(&mut group_config);
-
-        let group_consumer: BaseConsumer = match group_config.create() {
-            Ok(c) => c,
-            Err(e) => {
-                warn!(
-                    "Could not create consumer for group {} lag query: {}",
-                    group_id, e
-                );
-                return result;
-            }
+        let group_consumer = match self.get_or_create_group_consumer(group_id) {
+            Some(c) => c,
+            None => return result,
         };
 
         // Build a topic-partition list for committed offset lookup
@@ -363,7 +476,7 @@ impl KafkaCollector {
 
         // Fetch committed offsets for the target group
         let committed = match group_consumer
-            .committed_offsets(tpl.clone(), Duration::from_secs(5))
+            .committed_offsets(tpl.clone(), COMMITTED_OFFSET_TIMEOUT)
         {
             Ok(offsets) => offsets,
             Err(e) => {
@@ -371,11 +484,13 @@ impl KafkaCollector {
                     "Could not fetch committed offsets for group {}: {}",
                     group_id, e
                 );
+                // If the cached consumer is broken, evict it so it's recreated next poll
+                self.group_consumers.remove(group_id);
                 return result;
             }
         };
 
-        // For each partition, compute lag against the watermark (high offset)
+        // For each partition, compute lag against the cached watermark
         for element in committed.elements() {
             let topic = element.topic();
             let partition = element.partition();
@@ -385,13 +500,9 @@ impl KafkaCollector {
                 _ => continue, // no committed offset for this topic-partition
             };
 
-            // Get the high watermark (log end offset) for this partition
-            // (watermarks don't depend on group, so we can use either consumer)
-            match self
-                .consumer
-                .fetch_watermarks(topic, partition, Duration::from_secs(5))
-            {
-                Ok((_low, high)) => {
+            // Look up the high watermark from the cache (no broker call)
+            if let Some(partition_watermarks) = watermarks.get(topic) {
+                if let Some(&high) = partition_watermarks.get(&partition) {
                     let lag = if high > committed_offset {
                         (high - committed_offset) as u64
                     } else {
@@ -401,12 +512,6 @@ impl KafkaCollector {
                         .entry(topic.to_string())
                         .or_default()
                         .insert(partition as u32, lag);
-                }
-                Err(e) => {
-                    debug!(
-                        "Could not fetch watermarks for {}:{}: {}",
-                        topic, partition, e
-                    );
                 }
             }
         }
