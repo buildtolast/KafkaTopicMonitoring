@@ -30,10 +30,18 @@ pub fn apply_security(config: &mut ClientConfig, security: &SecurityConfig) {
 }
 
 /// Apply reasonable network timeouts to base config (global properties only).
+///
+/// These values are tuned for cloud-hosted Kafka (e.g. Confluent Cloud) where
+/// SSL handshakes and DNS resolution have higher latency than local brokers.
 fn apply_base_timeouts(config: &mut ClientConfig) {
     config
-        .set("socket.timeout.ms", "10000")
-        .set("socket.connection.setup.timeout.ms", "5000");
+        .set("socket.timeout.ms", "30000")
+        .set("socket.connection.setup.timeout.ms", "10000")
+        // Retry broker connections on transient SSL/TCP failures
+        .set("reconnect.backoff.ms", "100")
+        .set("reconnect.backoff.max.ms", "10000")
+        // Broker metadata refresh — recover faster from intermittent disconnects
+        .set("metadata.max.age.ms", "180000");
 }
 
 /// Apply consumer-specific settings (group coordination, polling, offsets).
@@ -152,7 +160,7 @@ impl KafkaCollector {
     fn fetch_metadata(&self) -> Result<Metadata> {
         let metadata = self
             .consumer
-            .fetch_metadata(None, Duration::from_secs(10))
+            .fetch_metadata(None, Duration::from_secs(30))
             .map_err(|e| KfwError::Kafka(format!("Failed to fetch metadata: {}", e)))?;
         Ok(metadata)
     }
