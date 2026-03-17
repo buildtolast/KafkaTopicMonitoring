@@ -30,6 +30,7 @@ fn test_config() -> AppConfig {
         rolling_window_minutes: 30,
         server_host: "127.0.0.1".to_string(),
         server_port: 0,
+        watermark_parallelism: 8,
         default_layout: "sankey".to_string(),
         log_level: "warn".to_string(),
     }

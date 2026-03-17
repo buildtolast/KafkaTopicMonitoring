@@ -45,6 +45,11 @@ pub struct AppConfig {
     #[arg(long, env = "SERVER_PORT", default_value_t = 8080)]
     pub server_port: u16,
 
+    /// Number of parallel watermark fetch threads (1-64).
+    /// Higher values reduce poll time for clusters with many topics/partitions.
+    #[arg(long, env = "WATERMARK_PARALLELISM", default_value_t = 8)]
+    pub watermark_parallelism: usize,
+
     /// Default layout view: "sankey" or "dashboard".
     #[arg(long, env = "DEFAULT_LAYOUT", default_value = "sankey")]
     pub default_layout: String,
@@ -93,6 +98,12 @@ impl AppConfig {
             "POLL_INTERVAL_SECS must be at least 1, got {}",
             self.poll_interval_secs,
         );
+
+        assert!(
+            self.watermark_parallelism >= 1 && self.watermark_parallelism <= 64,
+            "WATERMARK_PARALLELISM must be 1-64, got {}",
+            self.watermark_parallelism,
+        );
     }
 
     /// Return a safe subset of config (no secrets) for the /api/config endpoint.
@@ -105,6 +116,7 @@ impl AppConfig {
             "rolling_window_minutes": self.rolling_window_minutes,
             "server_host": self.server_host,
             "server_port": self.server_port,
+            "watermark_parallelism": self.watermark_parallelism,
             "default_layout": self.default_layout,
             "log_level": self.log_level,
         })
@@ -209,6 +221,7 @@ mod tests {
             rolling_window_minutes: 30,
             server_host: "0.0.0.0".to_string(),
             server_port: 8080,
+            watermark_parallelism: 8,
             default_layout: "sankey".to_string(),
             log_level: "info".to_string(),
         }

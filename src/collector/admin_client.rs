@@ -10,6 +10,7 @@ use rdkafka::metadata::Metadata;
 use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::Offset;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
@@ -39,6 +40,56 @@ const GROUP_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Cached high watermarks for all topic-partitions.
 /// Fetched once per poll cycle and reused for both rate computation and lag queries.
 type WatermarkCache = HashMap<String, HashMap<i32, i64>>;
+
+/// Result from a single watermark-fetching shard.
+struct ShardResult {
+    watermarks: WatermarkCache,
+    auth_failed_topics: HashSet<String>,
+    fetched: u32,
+    failed: u32,
+}
+
+/// Fetch watermarks for a subset of topics using a single consumer.
+/// Runs on a blocking thread — one instance per shard.
+fn fetch_watermarks_shard(consumer: &BaseConsumer, topics: &[TopicInfo]) -> ShardResult {
+    let mut watermarks: WatermarkCache = HashMap::new();
+    let mut auth_failed_topics: HashSet<String> = HashSet::new();
+    let mut fetched = 0u32;
+    let mut failed = 0u32;
+
+    for topic in topics {
+        let mut partition_watermarks: HashMap<i32, i64> = HashMap::new();
+
+        for p in 0..topic.partitions {
+            match consumer.fetch_watermarks(&topic.name, p as i32, WATERMARK_TIMEOUT) {
+                Ok((_low, high)) => {
+                    partition_watermarks.insert(p as i32, high);
+                    fetched += 1;
+                }
+                Err(e) => {
+                    let err_str = e.to_string();
+                    if is_auth_error(&err_str) {
+                        auth_failed_topics.insert(topic.name.clone());
+                    }
+                    debug!(
+                        "Could not fetch watermarks for {}:{}: {}",
+                        topic.name, p, err_str
+                    );
+                    failed += 1;
+                }
+            }
+        }
+
+        watermarks.insert(topic.name.clone(), partition_watermarks);
+    }
+
+    ShardResult {
+        watermarks,
+        auth_failed_topics,
+        fetched,
+        failed,
+    }
+}
 
 /// Apply SASL/SSL security settings to an rdkafka ClientConfig.
 pub fn apply_security(config: &mut ClientConfig, security: &SecurityConfig) {
@@ -107,19 +158,41 @@ pub struct KafkaCollector {
     /// Cached per-group consumers to avoid repeated SSL handshakes.
     /// Key: group_id, Value: BaseConsumer configured with that group.id.
     group_consumers: HashMap<String, BaseConsumer>,
+    /// Pool of BaseConsumers for parallel watermark fetching.
+    /// Each shard runs on its own blocking thread during watermark collection.
+    /// Arc-wrapped so they can be moved into spawn_blocking tasks.
+    watermark_shards: Vec<Arc<BaseConsumer>>,
 }
 
 impl KafkaCollector {
+    /// Default number of parallel watermark fetch shards.
+    const DEFAULT_PARALLELISM: usize = 8;
+
     /// Create a new Kafka collector from application config.
     pub fn new(config: &AppConfig) -> Result<Self> {
         let security = SecurityConfig::from_app_config(config);
-        Self::new_from_security(&config.kafka_bootstrap_servers, &security)
+        Self::new_from_security_with_parallelism(
+            &config.kafka_bootstrap_servers,
+            &security,
+            config.watermark_parallelism,
+        )
     }
 
     /// Create a new Kafka collector from broker address and security config.
     ///
     /// Used for runtime broker changes via the API.
     pub fn new_from_security(brokers: &str, security: &SecurityConfig) -> Result<Self> {
+        Self::new_from_security_with_parallelism(brokers, security, Self::DEFAULT_PARALLELISM)
+    }
+
+    /// Create a new Kafka collector with explicit parallelism setting.
+    fn new_from_security_with_parallelism(
+        brokers: &str,
+        security: &SecurityConfig,
+        parallelism: usize,
+    ) -> Result<Self> {
+        let parallelism = parallelism.clamp(1, 64);
+
         // Base config: connection + authentication only (no consumer/producer properties)
         let mut client_config = ClientConfig::new();
         client_config
@@ -141,12 +214,31 @@ impl KafkaCollector {
         apply_consumer_settings(&mut consumer_config);
         let consumer: BaseConsumer = consumer_config.create()?;
 
+        // Create shard pool for parallel watermark fetching.
+        // Each shard gets its own BaseConsumer (rdkafka consumers are !Send,
+        // but Arc<BaseConsumer> is Send+Sync, allowing spawn_blocking usage).
+        let mut watermark_shards = Vec::with_capacity(parallelism);
+        for i in 0..parallelism {
+            let mut shard_config = client_config.clone();
+            shard_config
+                .set("group.id", &format!("kfw-watermark-shard-{}", i))
+                .set("client.id", &format!("kfw-wm-{}", i));
+            apply_consumer_settings(&mut shard_config);
+            let shard: BaseConsumer = shard_config.create()?;
+            watermark_shards.push(Arc::new(shard));
+        }
+        info!(
+            "Created {} parallel watermark fetch shards",
+            watermark_shards.len()
+        );
+
         Ok(Self {
             consumer,
             base_client_config: client_config,
             prev_watermarks: HashMap::new(),
             prev_poll_time: None,
             group_consumers: HashMap::new(),
+            watermark_shards,
         })
     }
 
@@ -204,15 +296,16 @@ impl KafkaCollector {
         if let Some(ref mut cb) = on_status {
             cb(
                 &format!(
-                    "Reading {} topics ({} partitions)…",
+                    "Reading {} topics ({} partitions, {} shards)…",
                     topics.len(),
-                    total_partitions
+                    total_partitions,
+                    self.watermark_shards.len()
                 ),
                 2,
                 total,
             );
         }
-        let (watermarks, wm_warnings) = self.fetch_all_watermarks(&topics);
+        let (watermarks, wm_warnings) = self.fetch_all_watermarks(&topics).await;
         all_warnings.extend(wm_warnings);
         let watermark_duration = poll_start.elapsed();
 
@@ -287,60 +380,71 @@ impl KafkaCollector {
             .collect()
     }
 
-    /// Fetch high watermarks for every partition of every topic in a single pass.
+    /// Fetch high watermarks for every partition of every topic using parallel shards.
+    ///
+    /// Topics are distributed round-robin across the shard pool. Each shard runs
+    /// on a blocking thread (`spawn_blocking`) so all shards fetch concurrently.
     ///
     /// Returns `(watermark_cache, warnings)`.
     /// Individual partition failures are logged and skipped (non-fatal).
     /// Authorization failures are collected as warnings for the UI.
-    fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> (WatermarkCache, Vec<String>) {
-        let mut watermarks: WatermarkCache = HashMap::new();
-        let mut warnings: Vec<String> = Vec::new();
-        let mut fetched = 0u32;
-        let mut failed = 0u32;
-        let mut auth_failed_topics: HashSet<String> = HashSet::new();
+    async fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> (WatermarkCache, Vec<String>) {
+        let num_shards = self.watermark_shards.len();
 
-        for topic in topics {
-            let mut partition_watermarks: HashMap<i32, i64> = HashMap::new();
-
-            for p in 0..topic.partitions {
-                match self
-                    .consumer
-                    .fetch_watermarks(&topic.name, p as i32, WATERMARK_TIMEOUT)
-                {
-                    Ok((_low, high)) => {
-                        partition_watermarks.insert(p as i32, high);
-                        fetched += 1;
-                    }
-                    Err(e) => {
-                        let err_str = e.to_string();
-                        if is_auth_error(&err_str) {
-                            auth_failed_topics.insert(topic.name.clone());
-                        }
-                        debug!(
-                            "Could not fetch watermarks for {}:{}: {}",
-                            topic.name, p, err_str
-                        );
-                        failed += 1;
-                    }
-                }
-            }
-
-            watermarks.insert(topic.name.clone(), partition_watermarks);
+        // Distribute topics round-robin across shards
+        let mut shard_topics: Vec<Vec<TopicInfo>> = (0..num_shards).map(|_| Vec::new()).collect();
+        for (i, topic) in topics.iter().enumerate() {
+            shard_topics[i % num_shards].push(topic.clone());
         }
 
-        if failed > 0 {
+        // Spawn each shard on a blocking thread
+        let mut handles = Vec::with_capacity(num_shards);
+        for (shard_idx, topics_chunk) in shard_topics.into_iter().enumerate() {
+            if topics_chunk.is_empty() {
+                continue;
+            }
+            let consumer = Arc::clone(&self.watermark_shards[shard_idx]);
+            handles.push(tokio::task::spawn_blocking(move || {
+                fetch_watermarks_shard(&consumer, &topics_chunk)
+            }));
+        }
+
+        // Merge results from all shards
+        let mut watermarks: WatermarkCache = HashMap::new();
+        let mut auth_failed_topics: HashSet<String> = HashSet::new();
+        let mut total_fetched = 0u32;
+        let mut total_failed = 0u32;
+
+        for handle in handles {
+            match handle.await {
+                Ok(shard_result) => {
+                    watermarks.extend(shard_result.watermarks);
+                    auth_failed_topics.extend(shard_result.auth_failed_topics);
+                    total_fetched += shard_result.fetched;
+                    total_failed += shard_result.failed;
+                }
+                Err(e) => {
+                    warn!("Watermark shard task panicked: {}", e);
+                }
+            }
+        }
+
+        if total_failed > 0 {
             warn!(
-                "Watermark fetch: {}/{} partitions succeeded ({} failed)",
-                fetched,
-                fetched + failed,
-                failed
+                "Watermark fetch: {}/{} partitions succeeded ({} failed, {} shards)",
+                total_fetched,
+                total_fetched + total_failed,
+                total_failed,
+                num_shards
             );
         }
 
+        let mut warnings: Vec<String> = Vec::new();
         if !auth_failed_topics.is_empty() {
             let count = auth_failed_topics.len();
             if count <= 3 {
-                let names: Vec<_> = auth_failed_topics.into_iter().collect();
+                let mut names: Vec<_> = auth_failed_topics.into_iter().collect();
+                names.sort();
                 warnings.push(format!(
                     "Topic authorization failed for: {}. Grant Describe ACL on these topics.",
                     names.join(", ")
