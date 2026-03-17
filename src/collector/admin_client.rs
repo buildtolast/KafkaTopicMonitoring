@@ -13,6 +13,16 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 
+/// Check if an error message indicates an authorization/ACL failure.
+fn is_auth_error(err: &str) -> bool {
+    let lower = err.to_lowercase();
+    lower.contains("authorization")
+        || lower.contains("authenticated")
+        || lower.contains("acl")
+        || lower.contains("not authorized")
+        || lower.contains("sasl authentication")
+}
+
 /// Timeout for individual watermark fetches (per-partition).
 /// Kept short since once connected, broker responses are fast.
 const WATERMARK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -188,6 +198,8 @@ impl KafkaCollector {
 
         let total_partitions: u32 = topics.iter().map(|t| t.partitions).sum();
 
+        let mut all_warnings: Vec<String> = Vec::new();
+
         // Step 2: Fetch watermarks for all partitions
         if let Some(ref mut cb) = on_status {
             cb(
@@ -200,7 +212,8 @@ impl KafkaCollector {
                 total,
             );
         }
-        let watermarks = self.fetch_all_watermarks(&topics);
+        let (watermarks, wm_warnings) = self.fetch_all_watermarks(&topics);
+        all_warnings.extend(wm_warnings);
         let watermark_duration = poll_start.elapsed();
 
         // Step 3: Compute rates
@@ -213,7 +226,8 @@ impl KafkaCollector {
         if let Some(ref mut cb) = on_status {
             cb("Discovering consumer groups…", 4, total);
         }
-        let consumer_groups = self.collect_consumer_groups(&topics, &watermarks).await?;
+        let (consumer_groups, group_warnings) = self.collect_consumer_groups(&topics, &watermarks).await?;
+        all_warnings.extend(group_warnings);
 
         debug!(
             "Poll complete: {} topics, {} partitions, watermarks in {:.1}s, total {:.1}s",
@@ -227,6 +241,7 @@ impl KafkaCollector {
             topics,
             consumer_groups,
             topic_rates,
+            warnings: all_warnings,
         })
     }
 
@@ -274,12 +289,15 @@ impl KafkaCollector {
 
     /// Fetch high watermarks for every partition of every topic in a single pass.
     ///
-    /// Returns the watermark cache (topic → partition → high_offset).
+    /// Returns `(watermark_cache, warnings)`.
     /// Individual partition failures are logged and skipped (non-fatal).
-    fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> WatermarkCache {
+    /// Authorization failures are collected as warnings for the UI.
+    fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> (WatermarkCache, Vec<String>) {
         let mut watermarks: WatermarkCache = HashMap::new();
+        let mut warnings: Vec<String> = Vec::new();
         let mut fetched = 0u32;
         let mut failed = 0u32;
+        let mut auth_failed_topics: HashSet<String> = HashSet::new();
 
         for topic in topics {
             let mut partition_watermarks: HashMap<i32, i64> = HashMap::new();
@@ -294,9 +312,13 @@ impl KafkaCollector {
                         fetched += 1;
                     }
                     Err(e) => {
+                        let err_str = e.to_string();
+                        if is_auth_error(&err_str) {
+                            auth_failed_topics.insert(topic.name.clone());
+                        }
                         debug!(
                             "Could not fetch watermarks for {}:{}: {}",
-                            topic.name, p, e
+                            topic.name, p, err_str
                         );
                         failed += 1;
                     }
@@ -315,7 +337,23 @@ impl KafkaCollector {
             );
         }
 
-        watermarks
+        if !auth_failed_topics.is_empty() {
+            let count = auth_failed_topics.len();
+            if count <= 3 {
+                let names: Vec<_> = auth_failed_topics.into_iter().collect();
+                warnings.push(format!(
+                    "Topic authorization failed for: {}. Grant Describe ACL on these topics.",
+                    names.join(", ")
+                ));
+            } else {
+                warnings.push(format!(
+                    "Topic authorization failed for {} topics. Grant Describe ACL on Topic * (prefixed).",
+                    count
+                ));
+            }
+        }
+
+        (watermarks, warnings)
     }
 
     /// Compute per-topic throughput rates from a pre-fetched watermark cache.
@@ -379,19 +417,36 @@ impl KafkaCollector {
     ///
     /// Uses the shared watermark cache for lag computation instead of
     /// re-fetching watermarks per group.
+    /// Returns `(groups, warnings)`.
     async fn collect_consumer_groups(
         &mut self,
         topics: &[TopicInfo],
         watermarks: &WatermarkCache,
-    ) -> Result<Vec<ConsumerGroupInfo>> {
+    ) -> Result<(Vec<ConsumerGroupInfo>, Vec<String>)> {
+        let mut warnings: Vec<String> = Vec::new();
+
         // List all consumer groups
-        let group_list = self
+        let group_list = match self
             .consumer
             .fetch_group_list(None, GROUP_LIST_TIMEOUT)
-            .map_err(|e| KfwError::Kafka(format!("Failed to list consumer groups: {}", e)))?;
+        {
+            Ok(list) => list,
+            Err(e) => {
+                let err_str = e.to_string();
+                if is_auth_error(&err_str) {
+                    warnings.push(
+                        "Consumer group authorization failed. Grant Describe + Read ACL on Group * (prefixed).".to_string()
+                    );
+                    warn!("Group list authorization failed: {}", err_str);
+                    return Ok((Vec::new(), warnings));
+                }
+                return Err(KfwError::Kafka(format!("Failed to list consumer groups: {}", err_str)));
+            }
+        };
 
         let mut groups = Vec::new();
         let mut active_group_ids: HashSet<String> = HashSet::new();
+        let mut lag_auth_failures = 0u32;
 
         for group in group_list.groups() {
             let group_id = group.name().to_string();
@@ -428,13 +483,23 @@ impl KafkaCollector {
                 .collect();
 
             // Compute lag using cached watermarks (no extra broker calls)
-            let topic_lags = self.compute_group_lag_cached(&group_id, topics, watermarks);
+            let (topic_lags, auth_failed) = self.compute_group_lag_cached(&group_id, topics, watermarks);
+            if auth_failed {
+                lag_auth_failures += 1;
+            }
 
             groups.push(ConsumerGroupInfo {
                 group_id,
                 members,
                 topic_lags,
             });
+        }
+
+        if lag_auth_failures > 0 {
+            warnings.push(format!(
+                "Committed offset fetch failed for {} group(s). Grant Read ACL on Group * (prefixed) to see lag data.",
+                lag_auth_failures
+            ));
         }
 
         // Evict cached consumers for groups that no longer exist
@@ -452,7 +517,7 @@ impl KafkaCollector {
             info!("Evicted {} stale group consumer(s)", stale.len());
         }
 
-        Ok(groups)
+        Ok((groups, warnings))
     }
 
     /// Get or create a cached consumer for a specific consumer group.
@@ -488,18 +553,18 @@ impl KafkaCollector {
     /// Only fetches **committed offsets** from the broker (one call per group).
     /// Watermarks come from the pre-fetched cache — no extra broker round-trips.
     ///
-    /// Returns empty map on error (non-fatal).
+    /// Returns `(lag_map, auth_failed)`. Empty map on error (non-fatal).
     fn compute_group_lag_cached(
         &mut self,
         group_id: &str,
         topics: &[TopicInfo],
         watermarks: &WatermarkCache,
-    ) -> HashMap<String, HashMap<u32, u64>> {
+    ) -> (HashMap<String, HashMap<u32, u64>>, bool) {
         let mut result: HashMap<String, HashMap<u32, u64>> = HashMap::new();
 
         let group_consumer = match self.get_or_create_group_consumer(group_id) {
             Some(c) => c,
-            None => return result,
+            None => return (result, false),
         };
 
         // Build a topic-partition list for committed offset lookup
@@ -516,13 +581,22 @@ impl KafkaCollector {
         {
             Ok(offsets) => offsets,
             Err(e) => {
-                warn!(
-                    "Could not fetch committed offsets for group {}: {}",
-                    group_id, e
-                );
+                let err_str = e.to_string();
+                let auth_failed = is_auth_error(&err_str);
+                if auth_failed {
+                    warn!(
+                        "Authorization failed fetching committed offsets for group {}: {}",
+                        group_id, err_str
+                    );
+                } else {
+                    warn!(
+                        "Could not fetch committed offsets for group {}: {}",
+                        group_id, err_str
+                    );
+                }
                 // If the cached consumer is broken, evict it so it's recreated next poll
                 self.group_consumers.remove(group_id);
-                return result;
+                return (result, auth_failed);
             }
         };
 
@@ -552,6 +626,6 @@ impl KafkaCollector {
             }
         }
 
-        result
+        (result, false)
     }
 }

@@ -423,6 +423,7 @@ mod tests {
                 },
             }],
             topic_rates: HashMap::new(),
+            warnings: Vec::new(),
         }
     }
 

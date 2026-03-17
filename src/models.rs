@@ -188,6 +188,12 @@ pub enum WsMessage {
         /// Total number of steps in this collection cycle
         total_steps: u32,
     },
+
+    /// Warnings from the collector (e.g. missing ACLs, authorization failures).
+    /// Displayed as a banner in the UI so the user knows what to fix.
+    CollectorWarnings {
+        warnings: Vec<String>,
+    },
 }
 
 /// Lightweight metric update for a single node.
@@ -261,6 +267,8 @@ pub struct KafkaSnapshot {
     pub consumer_groups: Vec<ConsumerGroupInfo>,
     /// Per-topic throughput rates computed from watermark diffs between polls.
     pub topic_rates: HashMap<String, TopicRates>,
+    /// Warnings collected during the poll (e.g. authorization failures).
+    pub warnings: Vec<String>,
 }
 
 /// Metadata for a single Kafka topic.

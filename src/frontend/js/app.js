@@ -60,6 +60,11 @@ var App = (function() {
       }
     });
 
+    // Show/hide warning banner when collector reports issues
+    State.on('collectorWarningsChanged', function(warnings) {
+      renderWarningBanner(warnings);
+    });
+
     // Escape key deselects the current node
     document.addEventListener('keydown', function(ev) {
       if (ev.key === 'Escape' && State.selectedNode) {
@@ -333,6 +338,42 @@ var App = (function() {
     } catch(e) {
       callback(null);
     }
+  }
+
+  /* ── Warning banner ── */
+  function renderWarningBanner(warnings) {
+    var existing = document.getElementById('collector-warnings');
+    if (existing) existing.parentNode.removeChild(existing);
+
+    if (!warnings || warnings.length === 0) return;
+
+    var banner = el('div', { id: 'collector-warnings' });
+    banner.style.cssText = 'position:fixed;top:40px;left:50%;transform:translateX(-50%);z-index:999;' +
+      'max-width:680px;width:90%;padding:10px 16px;border-radius:6px;' +
+      'background:#7c2d12;border:1px solid #9a3412;color:#fed7aa;font-size:12px;' +
+      'box-shadow:0 4px 12px rgba(0,0,0,0.5);display:flex;flex-direction:column;gap:4px;';
+
+    var header = el('div', {});
+    header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;';
+
+    var title = el('span', {}, '\u26A0 Access Issues Detected');
+    title.style.cssText = 'font-weight:600;color:#fbbf24;font-size:13px;';
+    header.appendChild(title);
+
+    var dismiss = el('button', {
+      onClick: function() { banner.parentNode.removeChild(banner); }
+    }, '\u2715');
+    dismiss.style.cssText = 'background:none;border:none;color:#fed7aa;cursor:pointer;font-size:14px;padding:0 4px;';
+    header.appendChild(dismiss);
+    banner.appendChild(header);
+
+    for (var i = 0; i < warnings.length; i++) {
+      var line = el('div', {}, '\u2022 ' + warnings[i]);
+      line.style.cssText = 'line-height:1.5;';
+      banner.appendChild(line);
+    }
+
+    document.body.appendChild(banner);
   }
 
   /* ── Export topology as standalone SVG ── */

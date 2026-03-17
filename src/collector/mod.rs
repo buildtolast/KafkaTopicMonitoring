@@ -152,12 +152,30 @@ pub async fn run_collector(
             }
             Err(e) => {
                 consecutive_failures += 1;
+                let err_str = e.to_string();
                 if consecutive_failures == 1 {
-                    warn!("Kafka collection failed: {} (retrying every {}s)", e, retry_delay.as_secs());
+                    warn!("Kafka collection failed: {} (retrying every {}s)", err_str, retry_delay.as_secs());
+                }
+                // Broadcast error as a warning so the UI shows it
+                let err_msg = WsMessage::CollectorWarnings {
+                    warnings: vec![format!("Collection failed: {}", err_str)],
+                };
+                if let Ok(json) = serde_json::to_string(&err_msg) {
+                    websocket::broadcast(&ws_clients, &json).await;
                 }
                 continue;
             }
         };
+
+        // Broadcast any warnings (ACL issues, auth failures, etc.)
+        if !kafka_snapshot.warnings.is_empty() {
+            let warn_msg = WsMessage::CollectorWarnings {
+                warnings: kafka_snapshot.warnings.clone(),
+            };
+            if let Ok(json) = serde_json::to_string(&warn_msg) {
+                websocket::broadcast(&ws_clients, &json).await;
+            }
+        }
 
         // Build topology graph
         let topology = aggregator::build_topology(

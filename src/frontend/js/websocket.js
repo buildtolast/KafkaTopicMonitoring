@@ -75,6 +75,12 @@ var WS = (function() {
         });
         break;
 
+      case 'collector_warnings':
+        if (msg.warnings && msg.warnings.length > 0) {
+          State.setCollectorWarnings(msg.warnings);
+        }
+        break;
+
       default:
         console.log('Unknown WS message type:', msg.type);
     }

@@ -70,6 +70,7 @@ var State = (function() {
     connected: false,
     lastUpdated: null,
     collectorStatus: null, // { message, step, total_steps }
+    collectorWarnings: [], // array of warning strings
 
     /* ── Event system ── */
     on: function(event, callback) {
@@ -227,6 +228,11 @@ var State = (function() {
     setCollectorStatus: function(status) {
       state.collectorStatus = status; // null to clear
       state.emit('collectorStatusChanged', status);
+    },
+
+    setCollectorWarnings: function(warnings) {
+      state.collectorWarnings = warnings || [];
+      state.emit('collectorWarningsChanged', warnings);
     },
 
     /* ── Broker & topic state ── */

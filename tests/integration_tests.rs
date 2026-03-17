@@ -529,6 +529,7 @@ fn test_build_topology_with_app_mappings() {
             },
         ],
         topic_rates: HashMap::new(),
+        warnings: Vec::new(),
     };
 
     let mappings = AppMappingConfig {
@@ -609,6 +610,7 @@ fn test_build_topology_multiple_consumer_groups() {
             },
         ],
         topic_rates: HashMap::new(),
+        warnings: Vec::new(),
     };
 
     let graph = aggregator::build_topology(
@@ -657,6 +659,7 @@ fn test_build_topology_with_topic_rates() {
         }],
         consumer_groups: vec![],
         topic_rates,
+        warnings: Vec::new(),
     };
 
     let graph = aggregator::build_topology(&snapshot, &AppMappingConfig::default());
