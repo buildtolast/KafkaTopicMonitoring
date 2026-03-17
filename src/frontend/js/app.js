@@ -53,16 +53,38 @@ var App = (function() {
       updateConnectionStatus(connected);
     });
 
-    // Re-render status indicator while waiting for first topology data
-    State.on('collectorStatusChanged', function() {
+    // Update topbar status indicator on every collector status change,
+    // and re-render the empty-state placeholder if no data yet.
+    State.on('collectorStatusChanged', function(status) {
+      updateTopbarCollectorStatus(status);
       if (State.topology.nodes.length === 0) {
         rerender(State.topology);
       }
     });
 
-    // Show/hide warning banner when collector reports issues
+    // Update cluster badge when broker config changes (initial load + runtime)
+    State.on('brokerConfigChanged', function(config) {
+      if (config) {
+        var badge = document.getElementById('cluster-badge');
+        if (badge) {
+          badge.textContent = config.cluster_name || config.brokers.split(',')[0].split(':')[0];
+        }
+      }
+    });
+    State.on('brokerChanged', function(resp) {
+      var badge = document.getElementById('cluster-badge');
+      if (badge) {
+        badge.textContent = resp.cluster_name || resp.brokers.split(',')[0].split(':')[0];
+      }
+    });
+
+    // Show/hide warning banner when collector reports issues.
+    // Also re-render the loading screen if topology is empty (to show inline warnings).
     State.on('collectorWarningsChanged', function(warnings) {
       renderWarningBanner(warnings);
+      if (State.topology.nodes.length === 0) {
+        rerender(State.topology);
+      }
     });
 
     // Escape key deselects the current node
@@ -114,6 +136,11 @@ var App = (function() {
     topbar.appendChild(statEl('stat-apps', '0', 'Apps'));
     topbar.appendChild(statEl('stat-topics', '0', 'Topics'));
     topbar.appendChild(statEl('stat-rate', '0', 'msg/s'));
+
+    // Collector status indicator (hidden when idle)
+    var collectorStatus = el('div', { className: 'topbar-collector-status', id: 'collector-status' });
+    collectorStatus.style.display = 'none';
+    topbar.appendChild(collectorStatus);
 
     // Live indicator
     var live = el('div', { className: 'topbar-live', id: 'live-indicator' });
@@ -231,6 +258,32 @@ var App = (function() {
     }
     if (indicator) {
       indicator.style.color = connected ? '#22c55e' : '#ef4444';
+    }
+  }
+
+  function updateTopbarCollectorStatus(status) {
+    var container = document.getElementById('collector-status');
+    if (!container) return;
+    if (!status) {
+      container.style.display = 'none';
+      return;
+    }
+    container.style.display = 'flex';
+    container.innerHTML = '';
+    // Pulsing dot
+    var dot = document.createElement('div');
+    dot.className = 'collector-dot';
+    container.appendChild(dot);
+    // Status text (show detail if available, else message)
+    var text = document.createElement('span');
+    text.textContent = status.detail || status.message;
+    container.appendChild(text);
+    // Step counter
+    if (status.total_steps > 0) {
+      var step = document.createElement('span');
+      step.className = 'collector-step';
+      step.textContent = status.step + '/' + status.total_steps;
+      container.appendChild(step);
     }
   }
 

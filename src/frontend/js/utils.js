@@ -274,3 +274,66 @@ function getConsumedTopics(appId) {
   }
   return result;
 }
+
+/* ── Loading progress screen (shown when topology is empty) ── */
+function buildLoadingScreen() {
+  var status = State.collectorStatus;
+  var warnings = State.collectorWarnings || [];
+
+  var wrapper = el('div', { className: 'loading-screen' });
+
+  // Logo
+  var logo = el('div', { className: 'loading-logo' });
+  logo.innerHTML = 'KafkaWorkflow <span>Topology</span>';
+  wrapper.appendChild(logo);
+
+  // Status message
+  var msg = el('div', { className: 'loading-message' });
+  if (status) {
+    msg.textContent = status.message;
+  } else if (!State.connected) {
+    msg.textContent = 'Connecting to server\u2026';
+  } else {
+    msg.textContent = 'Waiting for topology data\u2026';
+  }
+  wrapper.appendChild(msg);
+
+  // Detail (sub-step progress like "42/120 topics")
+  if (status && status.detail) {
+    wrapper.appendChild(el('div', { className: 'loading-detail' }, status.detail));
+  }
+
+  // Progress bar
+  if (status && status.total_steps > 0) {
+    var pct = Math.round((status.step / status.total_steps) * 100);
+    var barOuter = el('div', { className: 'loading-bar' });
+    var barInner = el('div', { className: 'loading-bar-fill' });
+    barInner.style.width = pct + '%';
+    barOuter.appendChild(barInner);
+    wrapper.appendChild(barOuter);
+
+    var stepLabel = el('div', { className: 'loading-step' },
+      'Step ' + status.step + ' of ' + status.total_steps);
+    wrapper.appendChild(stepLabel);
+  } else {
+    // Indeterminate spinner dots when no step info available
+    var dots = el('div', { className: 'loading-dots' });
+    for (var d = 0; d < 3; d++) {
+      var dot = el('div', { className: 'loading-dot' });
+      dot.style.animationDelay = (d * 0.2) + 's';
+      dots.appendChild(dot);
+    }
+    wrapper.appendChild(dots);
+  }
+
+  // Warnings (e.g. auth failures)
+  if (warnings.length > 0) {
+    var warnBox = el('div', { className: 'loading-warnings' });
+    for (var w = 0; w < warnings.length; w++) {
+      warnBox.appendChild(el('div', {}, '\u26A0 ' + warnings[w]));
+    }
+    wrapper.appendChild(warnBox);
+  }
+
+  return wrapper;
+}

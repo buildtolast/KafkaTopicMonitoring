@@ -26,6 +26,7 @@ fn test_config() -> AppConfig {
         kafka_username: None,
         kafka_password: None,
         app_mapping_file: "config/app-mappings.yaml".to_string(),
+        app_mapping_dir: "config/clusters".to_string(),
         poll_interval_secs: 5,
         rolling_window_minutes: 30,
         server_host: "127.0.0.1".to_string(),

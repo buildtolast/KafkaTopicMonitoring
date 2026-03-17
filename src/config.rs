@@ -25,9 +25,14 @@ pub struct AppConfig {
     #[arg(long, env = "KAFKA_PASSWORD")]
     pub kafka_password: Option<String>,
 
-    /// Path to application identity mapping YAML file.
+    /// Path to application identity mapping YAML file (global fallback).
     #[arg(long, env = "APP_MAPPING_FILE", default_value = "config/app-mappings.yaml")]
     pub app_mapping_file: String,
+
+    /// Directory for per-cluster configuration.
+    /// Each cluster gets `<dir>/<cluster-name>/app-mappings.yaml`.
+    #[arg(long, env = "APP_MAPPING_DIR", default_value = "config/clusters")]
+    pub app_mapping_dir: String,
 
     /// Metric collection interval in seconds.
     #[arg(long, env = "POLL_INTERVAL_SECS", default_value_t = 5)]
@@ -112,6 +117,7 @@ impl AppConfig {
             "kafka_bootstrap_servers": self.kafka_bootstrap_servers,
             "kafka_security_protocol": self.kafka_security_protocol,
             "app_mapping_file": self.app_mapping_file,
+            "app_mapping_dir": self.app_mapping_dir,
             "poll_interval_secs": self.poll_interval_secs,
             "rolling_window_minutes": self.rolling_window_minutes,
             "server_host": self.server_host,
@@ -195,6 +201,7 @@ impl std::fmt::Debug for AppConfig {
             .field("kafka_username", &self.kafka_username.as_ref().map(|_| "***"))
             .field("kafka_password", &self.kafka_password.as_ref().map(|_| "***"))
             .field("app_mapping_file", &self.app_mapping_file)
+            .field("app_mapping_dir", &self.app_mapping_dir)
             .field("poll_interval_secs", &self.poll_interval_secs)
             .field("rolling_window_minutes", &self.rolling_window_minutes)
             .field("server_host", &self.server_host)
@@ -217,6 +224,7 @@ mod tests {
             kafka_username: None,
             kafka_password: None,
             app_mapping_file: "config/app-mappings.yaml".to_string(),
+            app_mapping_dir: "config/clusters".to_string(),
             poll_interval_secs: 5,
             rolling_window_minutes: 30,
             server_host: "0.0.0.0".to_string(),

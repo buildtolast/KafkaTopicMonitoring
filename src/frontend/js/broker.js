@@ -55,6 +55,16 @@ var BrokerPanel = (function() {
     // Load saved config
     var saved = loadSavedConfig();
 
+    // Cluster Name
+    form.appendChild(el('div', { className: 'panel-section' }, 'Cluster Name'));
+    form.appendChild(el('input', {
+      type: 'text',
+      className: 'broker-input',
+      id: 'broker-cluster-name',
+      placeholder: 'e.g. production, staging (optional)',
+      value: saved.cluster_name || ''
+    }));
+
     // Bootstrap Servers
     form.appendChild(el('div', { className: 'panel-section' }, 'Bootstrap Servers'));
     var brokersInput = el('input', {
@@ -154,6 +164,7 @@ var BrokerPanel = (function() {
     var mechanism = (document.getElementById('broker-mechanism') || {}).value || 'PLAIN';
     var username = (document.getElementById('broker-username') || {}).value || '';
     var password = (document.getElementById('broker-password') || {}).value || '';
+    var clusterName = (document.getElementById('broker-cluster-name') || {}).value || '';
 
     if (!brokers.trim()) {
       showStatus('Enter a broker address', 'error');
@@ -161,6 +172,9 @@ var BrokerPanel = (function() {
     }
 
     var body = { brokers: brokers.trim() };
+    if (clusterName.trim()) {
+      body.cluster_name = clusterName.trim();
+    }
     if (protocol !== 'PLAINTEXT') {
       body.security_protocol = protocol;
     }
@@ -426,6 +440,7 @@ var BrokerPanel = (function() {
     try {
       var toSave = {
         brokers: body.brokers,
+        cluster_name: body.cluster_name || null,
         security_protocol: body.security_protocol || 'PLAINTEXT',
         sasl_mechanism: body.sasl_mechanism || null,
         sasl_username: body.sasl_username || null

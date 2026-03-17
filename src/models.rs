@@ -187,6 +187,9 @@ pub enum WsMessage {
         step: u32,
         /// Total number of steps in this collection cycle
         total_steps: u32,
+        /// Optional detail string (e.g. "42/120 topics") for sub-step progress
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
 
     /// Warnings from the collector (e.g. missing ACLs, authorization failures).
@@ -327,6 +330,9 @@ pub struct BrokerRequest {
     pub sasl_username: Option<String>,
     #[serde(default)]
     pub sasl_password: Option<String>,
+    /// Optional cluster name for per-cluster app-mappings resolution.
+    #[serde(default)]
+    pub cluster_name: Option<String>,
 }
 
 /// GET/POST /api/broker response body.
@@ -336,6 +342,8 @@ pub struct BrokerResponse {
     pub auth_configured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_protocol: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cluster_name: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -476,10 +484,13 @@ mappings:
             brokers: "broker:9092".to_string(),
             auth_configured: true,
             security_protocol: Some("SASL_SSL".to_string()),
+            cluster_name: None,
         };
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("\"auth_configured\":true"));
         assert!(json.contains("SASL_SSL"));
+        // cluster_name=None should be omitted
+        assert!(!json.contains("cluster_name"));
     }
 
     #[test]

@@ -71,7 +71,8 @@ var WS = (function() {
         State.setCollectorStatus({
           message: msg.message,
           step: msg.step,
-          total_steps: msg.total_steps
+          total_steps: msg.total_steps,
+          detail: msg.detail || null
         });
         break;
 

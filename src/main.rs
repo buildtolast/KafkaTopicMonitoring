@@ -36,6 +36,7 @@ async fn main() -> std::io::Result<()> {
         Arc::new(RwLock::new(SecurityConfig::from_app_config(&config)));
     let topic_filter: Arc<RwLock<HashSet<String>>> = Arc::new(RwLock::new(HashSet::new()));
     let collector_generation = Arc::new(AtomicU64::new(0));
+    let cluster_name: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
 
     // Start background collector
     let collector_state = state.clone();
@@ -45,6 +46,7 @@ async fn main() -> std::io::Result<()> {
     let collector_security = security_shared.clone();
     let collector_filter = topic_filter.clone();
     let collector_gen = collector_generation.clone();
+    let collector_cluster = cluster_name.clone();
     tokio::spawn(async move {
         if let Err(e) = collector::run_collector(
             collector_config,
@@ -54,6 +56,7 @@ async fn main() -> std::io::Result<()> {
             collector_security,
             collector_filter,
             collector_gen,
+            collector_cluster,
         )
         .await
         {
@@ -73,6 +76,7 @@ async fn main() -> std::io::Result<()> {
     let security_data = web::Data::new(security_shared);
     let topic_filter_data = web::Data::new(topic_filter);
     let generation_data = web::Data::new(collector_generation);
+    let cluster_name_data = web::Data::new(cluster_name);
 
     HttpServer::new(move || {
         let cors = Cors::default()
@@ -90,6 +94,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(security_data.clone())
             .app_data(topic_filter_data.clone())
             .app_data(generation_data.clone())
+            .app_data(cluster_name_data.clone())
             // API routes
             .service(
                 web::scope("/api")

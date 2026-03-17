@@ -1,5 +1,5 @@
 use crate::collector::admin_client::KafkaCollector;
-use crate::collector::{CollectorGeneration, SharedTopicFilter};
+use crate::collector::{CollectorGeneration, SharedClusterName, SharedTopicFilter};
 use crate::config::{self, SecurityConfig, SharedSecurityConfig};
 use crate::models::{AvailableTopicsResponse, BrokerRequest, BrokerResponse, TopicFilterRequest};
 
@@ -9,17 +9,20 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::info;
 
-/// GET /api/broker — get current broker address and auth status.
+/// GET /api/broker — get current broker address, auth status, and cluster name.
 pub async fn get_broker(
     brokers: web::Data<Arc<RwLock<String>>>,
     security: web::Data<SharedSecurityConfig>,
+    cluster_name: web::Data<SharedClusterName>,
 ) -> HttpResponse {
     let brokers = brokers.read().await;
     let sec = security.read().await;
+    let cname = cluster_name.read().await;
     HttpResponse::Ok().json(BrokerResponse {
         brokers: brokers.clone(),
         auth_configured: sec.is_configured(),
         security_protocol: sec.security_protocol.clone(),
+        cluster_name: cname.clone(),
     })
 }
 
@@ -30,6 +33,7 @@ pub async fn set_broker(
     brokers: web::Data<Arc<RwLock<String>>>,
     security: web::Data<SharedSecurityConfig>,
     generation: web::Data<CollectorGeneration>,
+    cluster_name: web::Data<SharedClusterName>,
 ) -> HttpResponse {
     let req = body.into_inner();
 
@@ -61,14 +65,26 @@ pub async fn set_broker(
             let protocol = sec_lock.security_protocol.clone();
             drop(sec_lock);
 
+            // Update shared cluster name
+            let mut cname_lock = cluster_name.write().await;
+            *cname_lock = req.cluster_name.clone();
+            let cname_val = cname_lock.clone();
+            drop(cname_lock);
+
             // Bump generation to signal collector to recreate
             generation.fetch_add(1, Ordering::Relaxed);
 
-            info!(brokers = %req.brokers, auth = auth_configured, "Broker updated via API");
+            info!(
+                brokers = %req.brokers,
+                auth = auth_configured,
+                cluster_name = ?cname_val,
+                "Broker updated via API"
+            );
             HttpResponse::Ok().json(BrokerResponse {
                 brokers: req.brokers,
                 auth_configured,
                 security_protocol: protocol,
+                cluster_name: cname_val,
             })
         }
         Err(e) => HttpResponse::BadRequest().json(serde_json::json!({

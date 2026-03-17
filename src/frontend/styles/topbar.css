@@ -105,3 +105,34 @@
   0%, 100% { opacity: 1; }
   50%      { opacity: 0.3; }
 }
+
+/* ── Collector status indicator (topbar) ── */
+.topbar-collector-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  padding: 0 8px;
+  white-space: nowrap;
+  border-left: 1px solid var(--border);
+}
+
+.collector-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3b82f6;
+  animation: pulse-collector 1.2s infinite;
+  flex-shrink: 0;
+}
+
+@keyframes pulse-collector {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.2; }
+}
+
+.collector-step {
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}

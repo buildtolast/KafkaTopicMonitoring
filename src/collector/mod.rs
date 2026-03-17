@@ -24,7 +24,10 @@ pub type SharedTopicFilter = Arc<RwLock<HashSet<String>>>;
 /// its Kafka client.
 pub type CollectorGeneration = Arc<AtomicU64>;
 
-/// Load application identity mappings from the configured YAML file.
+/// Shared cluster name (set via the broker API).
+pub type SharedClusterName = Arc<RwLock<Option<String>>>;
+
+/// Load application identity mappings from a YAML file.
 ///
 /// Returns an empty config if the file doesn't exist or can't be parsed,
 /// logging a warning instead of failing.
@@ -50,6 +53,33 @@ fn load_app_mappings(path: &str) -> AppMappingConfig {
     }
 }
 
+/// Load app mappings with per-cluster directory resolution.
+///
+/// Resolution order:
+///   1. `<mapping_dir>/<cluster_name>/app-mappings.yaml` (if cluster_name is set)
+///   2. `<fallback_file>` (the global app-mappings.yaml)
+///   3. Empty mappings
+fn load_cluster_app_mappings(
+    mapping_dir: &str,
+    cluster_name: Option<&str>,
+    fallback_file: &str,
+) -> AppMappingConfig {
+    if let Some(name) = cluster_name {
+        if !name.is_empty() {
+            let cluster_path = format!("{}/{}/app-mappings.yaml", mapping_dir, name);
+            if std::path::Path::new(&cluster_path).exists() {
+                info!("Loading cluster-specific app mappings: {}", cluster_path);
+                return load_app_mappings(&cluster_path);
+            }
+            debug!(
+                "No cluster-specific mappings at {} — falling back to {}",
+                cluster_path, fallback_file
+            );
+        }
+    }
+    load_app_mappings(fallback_file)
+}
+
 /// Run the background collector loop.
 ///
 /// This function drives the entire data collection pipeline:
@@ -58,6 +88,37 @@ fn load_app_mappings(path: &str) -> AppMappingConfig {
 ///   3. Merge results via the aggregator into a TopologyGraph
 ///   4. Update the shared DashboardState
 ///   5. Broadcast the new topology to all WebSocket clients
+/// Broadcast collector warning messages to all connected WS clients.
+fn broadcast_warnings(ws_clients: &WsClients, warnings: &[String]) {
+    let msg = WsMessage::CollectorWarnings {
+        warnings: warnings.to_vec(),
+    };
+    if let Ok(json) = serde_json::to_string(&msg) {
+        if let Ok(clients) = ws_clients.try_read() {
+            for tx in clients.iter() {
+                let _ = tx.send(json.clone());
+            }
+        }
+    }
+}
+
+/// Broadcast a collector status message to all connected WS clients.
+fn broadcast_status(ws_clients: &WsClients, message: &str, step: u32, total_steps: u32, detail: Option<&str>) {
+    let msg = WsMessage::CollectorStatus {
+        message: message.to_string(),
+        step,
+        total_steps,
+        detail: detail.map(|s| s.to_string()),
+    };
+    if let Ok(json) = serde_json::to_string(&msg) {
+        if let Ok(clients) = ws_clients.try_read() {
+            for tx in clients.iter() {
+                let _ = tx.send(json.clone());
+            }
+        }
+    }
+}
+
 pub async fn run_collector(
     config: AppConfig,
     state: Arc<RwLock<DashboardState>>,
@@ -66,18 +127,119 @@ pub async fn run_collector(
     security: SharedSecurityConfig,
     topic_filter: SharedTopicFilter,
     generation: CollectorGeneration,
+    cluster_name: SharedClusterName,
 ) -> Result<(), KfwError> {
     info!("Starting collector (poll interval: {}s)", config.poll_interval_secs);
 
-    // Initialize Kafka admin client (mutable for watermark tracking)
-    let mut kafka_collector = KafkaCollector::new(&config)?;
+    let retry_delay = Duration::from_secs(10);
+
+    // Try creating the initial Kafka collector in a retry loop so the
+    // HTTP server can start immediately and show progress to the UI.
+    // After creating the consumer, verify connectivity by fetching metadata
+    // (this catches bad SASL credentials, unreachable brokers, etc.).
+    let mut kafka_collector;
+    let mut init_attempts = 0u32;
+    loop {
+        broadcast_status(
+            &ws_clients,
+            "Creating Kafka consumers\u{2026}",
+            1, 3,
+            Some("Initializing connection"),
+        );
+
+        match KafkaCollector::new(&config) {
+            Ok(c) => {
+                // Consumer created — now verify credentials + connectivity
+                // by fetching cluster metadata (first real broker round-trip).
+                broadcast_status(
+                    &ws_clients,
+                    "Verifying broker credentials\u{2026}",
+                    2, 3,
+                    Some(&format!("Connecting to {}", config.kafka_bootstrap_servers)),
+                );
+
+                match c.verify_connection() {
+                    Ok((brokers, topics)) => {
+                        info!(
+                            "Broker connection verified: {} broker(s), {} topic(s) on {}",
+                            brokers, topics, config.kafka_bootstrap_servers
+                        );
+                        if config.kafka_security_protocol != "PLAINTEXT" {
+                            info!(
+                                "Authentication successful (protocol: {}, mechanism: {})",
+                                config.kafka_security_protocol,
+                                config.kafka_sasl_mechanism.as_deref().unwrap_or("none"),
+                            );
+                        }
+                        broadcast_status(
+                            &ws_clients,
+                            "Connected",
+                            3, 3,
+                            Some(&format!("{} broker(s), {} topic(s)", brokers, topics)),
+                        );
+                        kafka_collector = c;
+                        break;
+                    }
+                    Err(e) => {
+                        init_attempts += 1;
+                        let err_str = e.to_string();
+                        let is_auth = err_str.to_lowercase().contains("authentication")
+                            || err_str.to_lowercase().contains("authorized")
+                            || err_str.to_lowercase().contains("sasl");
+                        if is_auth {
+                            warn!(
+                                "Authentication FAILED for {} (protocol: {}, mechanism: {}): {}",
+                                config.kafka_bootstrap_servers,
+                                config.kafka_security_protocol,
+                                config.kafka_sasl_mechanism.as_deref().unwrap_or("none"),
+                                err_str,
+                            );
+                        } else {
+                            warn!(
+                                "Broker connection failed for {}: {} (retrying every {}s)",
+                                config.kafka_bootstrap_servers, err_str, retry_delay.as_secs()
+                            );
+                        }
+                        broadcast_warnings(
+                            &ws_clients,
+                            &[format!("Connection failed: {}", err_str)],
+                        );
+                        time::sleep(retry_delay).await;
+                    }
+                }
+            }
+            Err(e) => {
+                init_attempts += 1;
+                let err_str = e.to_string();
+                if init_attempts == 1 {
+                    warn!(
+                        "Failed to create Kafka consumer: {} (retrying every {}s)",
+                        err_str, retry_delay.as_secs()
+                    );
+                }
+                broadcast_warnings(
+                    &ws_clients,
+                    &[format!("Kafka consumer creation failed: {}", err_str)],
+                );
+                time::sleep(retry_delay).await;
+            }
+        }
+    }
+    if init_attempts > 0 {
+        info!("Kafka connection established after {} retries", init_attempts);
+    }
+
     let mut current_gen = generation.load(Ordering::Relaxed);
 
-    // Load application identity mappings
-    let app_mappings = load_app_mappings(&config.app_mapping_file);
+    // Load application identity mappings (cluster-specific if set, else global fallback)
+    let initial_cname = cluster_name.read().await.clone();
+    let mut app_mappings = load_cluster_app_mappings(
+        &config.app_mapping_dir,
+        initial_cname.as_deref(),
+        &config.app_mapping_file,
+    );
 
     let mut interval = time::interval(Duration::from_secs(config.poll_interval_secs));
-    let retry_delay = Duration::from_secs(10);
     let mut consecutive_failures: u32 = 0;
     let mut last_topo_fingerprint: u64 = 0;
 
@@ -104,6 +266,14 @@ pub async fn run_collector(
                     current_gen = latest_gen;
                     consecutive_failures = 0;
                     info!(brokers = %new_brokers, "Collector reconnected to new broker");
+
+                    // Reload app mappings for the (possibly new) cluster
+                    let cname = cluster_name.read().await.clone();
+                    app_mappings = load_cluster_app_mappings(
+                        &config.app_mapping_dir,
+                        cname.as_deref(),
+                        &config.app_mapping_file,
+                    );
                 }
                 Err(e) => {
                     consecutive_failures += 1;
@@ -121,20 +291,8 @@ pub async fn run_collector(
         // Collect Kafka cluster state + watermark-based topic rates.
         // Pass a status callback that broadcasts progress to all WS clients.
         let ws_ref = &ws_clients;
-        let status_sender = |message: &str, step: u32, total_steps: u32| {
-            let msg = WsMessage::CollectorStatus {
-                message: message.to_string(),
-                step,
-                total_steps,
-            };
-            if let Ok(json) = serde_json::to_string(&msg) {
-                // Use try_write to avoid blocking the collector if WS lock is held
-                if let Ok(clients) = ws_ref.try_read() {
-                    for tx in clients.iter() {
-                        let _ = tx.send(json.clone());
-                    }
-                }
-            }
+        let status_sender = |message: &str, step: u32, total_steps: u32, detail: Option<&str>| {
+            broadcast_status(ws_ref, message, step, total_steps, detail);
         };
         let kafka_snapshot = match kafka_collector.collect_filtered(&filter, Some(status_sender)).await {
             Ok(snapshot) => {

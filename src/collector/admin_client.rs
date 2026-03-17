@@ -10,6 +10,7 @@ use rdkafka::metadata::Metadata;
 use rdkafka::topic_partition_list::TopicPartitionList;
 use rdkafka::Offset;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
@@ -51,7 +52,12 @@ struct ShardResult {
 
 /// Fetch watermarks for a subset of topics using a single consumer.
 /// Runs on a blocking thread — one instance per shard.
-fn fetch_watermarks_shard(consumer: &BaseConsumer, topics: &[TopicInfo]) -> ShardResult {
+/// Increments `completed_topics` after each topic for progress reporting.
+fn fetch_watermarks_shard(
+    consumer: &BaseConsumer,
+    topics: &[TopicInfo],
+    completed_topics: Arc<AtomicU32>,
+) -> ShardResult {
     let mut watermarks: WatermarkCache = HashMap::new();
     let mut auth_failed_topics: HashSet<String> = HashSet::new();
     let mut fetched = 0u32;
@@ -81,6 +87,7 @@ fn fetch_watermarks_shard(consumer: &BaseConsumer, topics: &[TopicInfo]) -> Shar
         }
 
         watermarks.insert(topic.name.clone(), partition_watermarks);
+        completed_topics.fetch_add(1, Ordering::Relaxed);
     }
 
     ShardResult {
@@ -247,7 +254,7 @@ impl KafkaCollector {
     /// Returns topic metadata, consumer group details, computed lag, and
     /// per-topic throughput rates derived from watermark diffs.
     pub async fn collect(&mut self) -> Result<KafkaSnapshot> {
-        self.collect_filtered(&HashSet::new(), None::<fn(&str, u32, u32)>).await
+        self.collect_filtered(&HashSet::new(), None::<fn(&str, u32, u32, Option<&str>)>).await
     }
 
     /// Collect a snapshot, optionally filtering to only the specified topics.
@@ -264,21 +271,21 @@ impl KafkaCollector {
     ///
     /// If provided, `on_status` is called at each major phase so the caller
     /// can relay progress to the UI (e.g. via WebSocket).  Signature:
-    /// `(message, step, total_steps)`.
+    /// `(message, step, total_steps, detail)`.
     pub async fn collect_filtered<F>(
         &mut self,
         topic_filter: &HashSet<String>,
         mut on_status: Option<F>,
     ) -> Result<KafkaSnapshot>
     where
-        F: FnMut(&str, u32, u32),
+        F: FnMut(&str, u32, u32, Option<&str>),
     {
         let poll_start = Instant::now();
         let total = 4u32; // metadata, watermarks, rates, consumer groups
 
         // Step 1: Fetch cluster metadata
         if let Some(ref mut cb) = on_status {
-            cb("Connecting to cluster…", 1, total);
+            cb("Connecting to cluster\u{2026}", 1, total, None);
         }
         let metadata = self.fetch_metadata()?;
         let mut topics = self.extract_topics(&metadata);
@@ -292,32 +299,72 @@ impl KafkaCollector {
 
         let mut all_warnings: Vec<String> = Vec::new();
 
-        // Step 2: Fetch watermarks for all partitions
+        // Step 2: Fetch watermarks for all partitions (with sub-step progress)
+        let step2_msg = format!(
+            "Reading {} topics ({} partitions, {} shards)\u{2026}",
+            topics.len(),
+            total_partitions,
+            self.watermark_shards.len()
+        );
         if let Some(ref mut cb) = on_status {
-            cb(
-                &format!(
-                    "Reading {} topics ({} partitions, {} shards)…",
-                    topics.len(),
-                    total_partitions,
-                    self.watermark_shards.len()
-                ),
-                2,
-                total,
-            );
+            cb(&step2_msg, 2, total, None);
         }
-        let (watermarks, wm_warnings) = self.fetch_all_watermarks(&topics).await;
+        let (watermarks, wm_warnings) = if on_status.is_some() {
+            // Spawn shards and poll progress every 500ms while awaiting
+            let total_topics = topics.len() as u32;
+            let (handles, completed_counter) = self.spawn_watermark_shards(&topics);
+
+            if handles.is_empty() {
+                self.merge_watermark_results(Vec::new())
+            } else {
+                let mut join_set = tokio::task::JoinSet::new();
+                for handle in handles {
+                    join_set.spawn(async { handle.await });
+                }
+                let mut shard_results = Vec::new();
+                let mut progress_tick = tokio::time::interval(Duration::from_millis(500));
+                progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                progress_tick.tick().await; // consume first immediate tick
+                loop {
+                    tokio::select! {
+                        result = join_set.join_next() => {
+                            match result {
+                                Some(Ok(inner)) => shard_results.push(inner),
+                                Some(Err(e)) => warn!("Watermark shard join error: {}", e),
+                                None => break,
+                            }
+                        }
+                        _ = progress_tick.tick() => {
+                            if let Some(ref mut cb) = on_status {
+                                let done = completed_counter.load(Ordering::Relaxed);
+                                let detail = format!("{}/{} topics", done, total_topics);
+                                cb(&step2_msg, 2, total, Some(&detail));
+                            }
+                        }
+                    }
+                }
+                // Final progress
+                if let Some(ref mut cb) = on_status {
+                    let detail = format!("{}/{} topics", total_topics, total_topics);
+                    cb(&step2_msg, 2, total, Some(&detail));
+                }
+                self.merge_watermark_results(shard_results)
+            }
+        } else {
+            self.fetch_all_watermarks(&topics).await
+        };
         all_warnings.extend(wm_warnings);
         let watermark_duration = poll_start.elapsed();
 
         // Step 3: Compute rates
         if let Some(ref mut cb) = on_status {
-            cb("Computing throughput rates…", 3, total);
+            cb("Computing throughput rates\u{2026}", 3, total, None);
         }
         let topic_rates = self.compute_topic_rates_from_cache(&watermarks);
 
         // Step 4: Discover consumer groups + lag
         if let Some(ref mut cb) = on_status {
-            cb("Discovering consumer groups…", 4, total);
+            cb("Discovering consumer groups\u{2026}", 4, total, None);
         }
         let (consumer_groups, group_warnings) = self.collect_consumer_groups(&topics, &watermarks).await?;
         all_warnings.extend(group_warnings);
@@ -336,6 +383,21 @@ impl KafkaCollector {
             topic_rates,
             warnings: all_warnings,
         })
+    }
+
+    /// Verify broker connectivity and credentials by attempting a metadata fetch.
+    ///
+    /// Returns the number of brokers and topics discovered on success.
+    /// On failure (bad credentials, unreachable broker), returns the error.
+    pub fn verify_connection(&self) -> Result<(usize, usize)> {
+        let metadata = self.fetch_metadata()?;
+        let broker_count = metadata.brokers().len();
+        let topic_count = metadata
+            .topics()
+            .iter()
+            .filter(|t| !t.name().starts_with("__"))
+            .count();
+        Ok((broker_count, topic_count))
     }
 
     /// List all available (non-internal) topic names from the cluster.
@@ -380,16 +442,21 @@ impl KafkaCollector {
             .collect()
     }
 
-    /// Fetch high watermarks for every partition of every topic using parallel shards.
+    /// Spawn parallel watermark fetch shards and return the join handles
+    /// plus a shared counter for progress tracking.
     ///
-    /// Topics are distributed round-robin across the shard pool. Each shard runs
-    /// on a blocking thread (`spawn_blocking`) so all shards fetch concurrently.
-    ///
-    /// Returns `(watermark_cache, warnings)`.
-    /// Individual partition failures are logged and skipped (non-fatal).
-    /// Authorization failures are collected as warnings for the UI.
-    async fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> (WatermarkCache, Vec<String>) {
+    /// The caller is responsible for awaiting the handles and merging results.
+    /// The `completed_topics` counter is incremented by each shard as it
+    /// finishes fetching a topic, enabling live progress reporting.
+    fn spawn_watermark_shards(
+        &self,
+        topics: &[TopicInfo],
+    ) -> (
+        Vec<tokio::task::JoinHandle<ShardResult>>,
+        Arc<AtomicU32>,
+    ) {
         let num_shards = self.watermark_shards.len();
+        let completed_topics = Arc::new(AtomicU32::new(0));
 
         // Distribute topics round-robin across shards
         let mut shard_topics: Vec<Vec<TopicInfo>> = (0..num_shards).map(|_| Vec::new()).collect();
@@ -404,10 +471,40 @@ impl KafkaCollector {
                 continue;
             }
             let consumer = Arc::clone(&self.watermark_shards[shard_idx]);
+            let counter = Arc::clone(&completed_topics);
             handles.push(tokio::task::spawn_blocking(move || {
-                fetch_watermarks_shard(&consumer, &topics_chunk)
+                fetch_watermarks_shard(&consumer, &topics_chunk, counter)
             }));
         }
+
+        (handles, completed_topics)
+    }
+
+    /// Fetch high watermarks for every partition of every topic using parallel shards.
+    ///
+    /// Topics are distributed round-robin across the shard pool. Each shard runs
+    /// on a blocking thread (`spawn_blocking`) so all shards fetch concurrently.
+    ///
+    /// Returns `(watermark_cache, warnings)`.
+    /// Individual partition failures are logged and skipped (non-fatal).
+    /// Authorization failures are collected as warnings for the UI.
+    async fn fetch_all_watermarks(&self, topics: &[TopicInfo]) -> (WatermarkCache, Vec<String>) {
+        let (handles, _counter) = self.spawn_watermark_shards(topics);
+
+        let mut results: Vec<std::result::Result<ShardResult, tokio::task::JoinError>> = Vec::new();
+        for handle in handles {
+            results.push(handle.await);
+        }
+
+        self.merge_watermark_results(results)
+    }
+
+    /// Merge results from parallel watermark shard tasks into a single cache.
+    fn merge_watermark_results(
+        &self,
+        results: Vec<std::result::Result<ShardResult, tokio::task::JoinError>>,
+    ) -> (WatermarkCache, Vec<String>) {
+        let num_shards = self.watermark_shards.len();
 
         // Merge results from all shards
         let mut watermarks: WatermarkCache = HashMap::new();
@@ -415,8 +512,8 @@ impl KafkaCollector {
         let mut total_fetched = 0u32;
         let mut total_failed = 0u32;
 
-        for handle in handles {
-            match handle.await {
+        for result in results {
+            match result {
                 Ok(shard_result) => {
                     watermarks.extend(shard_result.watermarks);
                     auth_failed_topics.extend(shard_result.auth_failed_topics);
