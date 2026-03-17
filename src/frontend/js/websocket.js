@@ -57,6 +57,7 @@ var WS = (function() {
     switch (msg.type) {
       case 'topology_snapshot':
         if (msg.graph) {
+          State.setCollectorStatus(null); // clear status once data arrives
           State.setTopology(msg.graph);
         }
         break;
@@ -64,6 +65,14 @@ var WS = (function() {
       case 'metrics_update':
         // Apply incremental metrics updates to existing topology
         applyMetricsUpdate(msg);
+        break;
+
+      case 'collector_status':
+        State.setCollectorStatus({
+          message: msg.message,
+          step: msg.step,
+          total_steps: msg.total_steps
+        });
         break;
 
       default:

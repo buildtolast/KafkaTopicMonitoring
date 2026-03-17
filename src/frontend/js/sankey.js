@@ -118,9 +118,20 @@ var Sankey = (function() {
     }
 
     if (nodes.length === 0) {
+      var status = State.collectorStatus;
+      var statusMsg = status ? status.message : 'Waiting for topology data\u2026';
+      var progressHtml = '';
+      if (status && status.total_steps > 0) {
+        var pct = Math.round((status.step / status.total_steps) * 100);
+        progressHtml = '<div style="margin:12px auto;width:200px;height:4px;background:#1e293b;border-radius:2px;overflow:hidden">' +
+          '<div style="width:' + pct + '%;height:100%;background:#3b82f6;border-radius:2px;transition:width 0.3s"></div></div>' +
+          '<div style="color:#475569;font-size:11px">Step ' + status.step + ' of ' + status.total_steps + '</div>';
+      }
       frag.appendChild(el('div', {
         style: { color: '#64748b', textAlign: 'center', marginTop: '120px', fontSize: '13px' }
-      }, 'Waiting for topology data\u2026'));
+      }));
+      var wrapper = frag.lastChild;
+      wrapper.innerHTML = statusMsg + progressHtml;
       container.innerHTML = '';
       container.appendChild(frag);
       return;

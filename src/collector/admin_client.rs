@@ -145,7 +145,7 @@ impl KafkaCollector {
     /// Returns topic metadata, consumer group details, computed lag, and
     /// per-topic throughput rates derived from watermark diffs.
     pub async fn collect(&mut self) -> Result<KafkaSnapshot> {
-        self.collect_filtered(&HashSet::new()).await
+        self.collect_filtered(&HashSet::new(), None::<fn(&str, u32, u32)>).await
     }
 
     /// Collect a snapshot, optionally filtering to only the specified topics.
@@ -157,12 +157,27 @@ impl KafkaCollector {
     /// Watermarks are fetched once upfront and shared between rate computation
     /// and all consumer-group lag queries.  Per-group consumers are cached
     /// across polls to avoid repeated SSL handshakes.
-    pub async fn collect_filtered(
+    ///
+    /// ## Progress callback
+    ///
+    /// If provided, `on_status` is called at each major phase so the caller
+    /// can relay progress to the UI (e.g. via WebSocket).  Signature:
+    /// `(message, step, total_steps)`.
+    pub async fn collect_filtered<F>(
         &mut self,
         topic_filter: &HashSet<String>,
-    ) -> Result<KafkaSnapshot> {
+        mut on_status: Option<F>,
+    ) -> Result<KafkaSnapshot>
+    where
+        F: FnMut(&str, u32, u32),
+    {
         let poll_start = Instant::now();
+        let total = 4u32; // metadata, watermarks, rates, consumer groups
 
+        // Step 1: Fetch cluster metadata
+        if let Some(ref mut cb) = on_status {
+            cb("Connecting to cluster…", 1, total);
+        }
         let metadata = self.fetch_metadata()?;
         let mut topics = self.extract_topics(&metadata);
 
@@ -171,14 +186,35 @@ impl KafkaCollector {
             topics.retain(|t| topic_filter.contains(&t.name));
         }
 
-        // Fetch watermarks ONCE for all topics — reused by rates + lag
+        let total_partitions: u32 = topics.iter().map(|t| t.partitions).sum();
+
+        // Step 2: Fetch watermarks for all partitions
+        if let Some(ref mut cb) = on_status {
+            cb(
+                &format!(
+                    "Reading {} topics ({} partitions)…",
+                    topics.len(),
+                    total_partitions
+                ),
+                2,
+                total,
+            );
+        }
         let watermarks = self.fetch_all_watermarks(&topics);
         let watermark_duration = poll_start.elapsed();
 
+        // Step 3: Compute rates
+        if let Some(ref mut cb) = on_status {
+            cb("Computing throughput rates…", 3, total);
+        }
         let topic_rates = self.compute_topic_rates_from_cache(&watermarks);
+
+        // Step 4: Discover consumer groups + lag
+        if let Some(ref mut cb) = on_status {
+            cb("Discovering consumer groups…", 4, total);
+        }
         let consumer_groups = self.collect_consumer_groups(&topics, &watermarks).await?;
 
-        let total_partitions: u32 = topics.iter().map(|t| t.partitions).sum();
         debug!(
             "Poll complete: {} topics, {} partitions, watermarks in {:.1}s, total {:.1}s",
             topics.len(),

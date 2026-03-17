@@ -118,8 +118,25 @@ pub async fn run_collector(
         // Read current topic filter
         let filter = topic_filter.read().await.clone();
 
-        // Collect Kafka cluster state + watermark-based topic rates
-        let kafka_snapshot = match kafka_collector.collect_filtered(&filter).await {
+        // Collect Kafka cluster state + watermark-based topic rates.
+        // Pass a status callback that broadcasts progress to all WS clients.
+        let ws_ref = &ws_clients;
+        let status_sender = |message: &str, step: u32, total_steps: u32| {
+            let msg = WsMessage::CollectorStatus {
+                message: message.to_string(),
+                step,
+                total_steps,
+            };
+            if let Ok(json) = serde_json::to_string(&msg) {
+                // Use try_write to avoid blocking the collector if WS lock is held
+                if let Ok(clients) = ws_ref.try_read() {
+                    for tx in clients.iter() {
+                        let _ = tx.send(json.clone());
+                    }
+                }
+            }
+        };
+        let kafka_snapshot = match kafka_collector.collect_filtered(&filter, Some(status_sender)).await {
             Ok(snapshot) => {
                 if consecutive_failures > 0 {
                     info!("Kafka connection restored after {} failed attempts", consecutive_failures);

@@ -177,6 +177,17 @@ pub enum WsMessage {
         added_edges: Vec<TopologyEdge>,
         removed_edges: Vec<String>,
     },
+
+    /// Live collector status — sent during collection so the UI can
+    /// show progress instead of a frozen "Waiting for topology data…"
+    CollectorStatus {
+        /// Human-readable status message (e.g. "Fetching metadata…")
+        message: String,
+        /// Progress step number (1-based)
+        step: u32,
+        /// Total number of steps in this collection cycle
+        total_steps: u32,
+    },
 }
 
 /// Lightweight metric update for a single node.

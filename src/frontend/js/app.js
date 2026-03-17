@@ -53,6 +53,13 @@ var App = (function() {
       updateConnectionStatus(connected);
     });
 
+    // Re-render status indicator while waiting for first topology data
+    State.on('collectorStatusChanged', function() {
+      if (State.topology.nodes.length === 0) {
+        rerender(State.topology);
+      }
+    });
+
     // Escape key deselects the current node
     document.addEventListener('keydown', function(ev) {
       if (ev.key === 'Escape' && State.selectedNode) {

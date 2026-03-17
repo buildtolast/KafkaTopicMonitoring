@@ -69,6 +69,7 @@ var State = (function() {
     currentView: 'sankey',
     connected: false,
     lastUpdated: null,
+    collectorStatus: null, // { message, step, total_steps }
 
     /* ── Event system ── */
     on: function(event, callback) {
@@ -221,6 +222,11 @@ var State = (function() {
     setConnected: function(val) {
       state.connected = !!val;
       state.emit('connectionChanged', state.connected);
+    },
+
+    setCollectorStatus: function(status) {
+      state.collectorStatus = status; // null to clear
+      state.emit('collectorStatusChanged', status);
     },
 
     /* ── Broker & topic state ── */
