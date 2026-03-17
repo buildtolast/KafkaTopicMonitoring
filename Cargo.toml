@@ -22,7 +22,7 @@ actix-rt = "2"
 actix-cors = "0.7"
 
 # Kafka client
-rdkafka = { version = "0.36", features = ["cmake-build", "ssl"] }
+rdkafka = { version = "0.39", features = ["cmake-build", "ssl"] }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
