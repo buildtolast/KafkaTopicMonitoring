@@ -118,7 +118,12 @@ var Sankey = (function() {
     }
 
     if (nodes.length === 0) {
-      frag.appendChild(buildLoadingScreen());
+      // If we have a topic preview, render topics in center + progress overlay
+      if (State.topicPreview && State.topicPreview.length > 0) {
+        frag.appendChild(buildTopicPreview(State.topicPreview, container));
+      } else {
+        frag.appendChild(buildLoadingScreen());
+      }
       container.innerHTML = '';
       container.appendChild(frag);
       return;
@@ -837,6 +842,121 @@ var Sankey = (function() {
         allFlows[fi].classList.remove('selection-connected');
       }
     }
+  }
+
+  /* ── Topic preview: render topic nodes in center column while still loading ── */
+  function buildTopicPreview(topics, container) {
+    var wrapper = el('div', { className: 'topic-preview-wrapper' });
+
+    // Progress overlay at top
+    var status = State.collectorStatus;
+    var overlay = el('div', { className: 'topic-preview-status' });
+    if (status) {
+      var dot = el('div', { className: 'collector-dot' });
+      overlay.appendChild(dot);
+      var text = el('span', {}, status.detail || status.message);
+      overlay.appendChild(text);
+      // Compact progress bar
+      if (status.total_steps > 0) {
+        var detailPct = parseDetailPercent(status.detail);
+        var stepWeight = 100 / status.total_steps;
+        var completedSteps = status.step - 1;
+        var pct = detailPct >= 0
+          ? Math.round(completedSteps * stepWeight + detailPct * stepWeight / 100)
+          : Math.round((status.step / status.total_steps) * 100);
+        pct = Math.min(pct, 100);
+        var bar = el('div', { className: 'topic-preview-bar' });
+        var barFill = el('div', { className: 'topic-preview-bar-fill' });
+        barFill.style.width = pct + '%';
+        bar.appendChild(barFill);
+        overlay.appendChild(bar);
+        overlay.appendChild(el('span', { className: 'topic-preview-pct' }, pct + '%'));
+      }
+    } else {
+      overlay.appendChild(el('span', {}, 'Discovering topology\u2026'));
+    }
+    wrapper.appendChild(overlay);
+
+    // SVG with topic nodes centered
+    var containerW = container.clientWidth || 1200;
+    var s = containerW / REF_W;
+    function S(v) { return v * s; }
+
+    var TW = S(200);         // topic card width
+    var TH_CARD = S(50);     // topic card height
+    var GAP = S(8);          // gap between topic cards
+    var PAD_T = S(60);       // top padding (below status overlay)
+    var PAD_LR = S(20);      // left/right padding
+
+    // Sort topics alphabetically
+    var sorted = topics.slice().sort(function(a, b) {
+      return a.name.localeCompare(b.name);
+    });
+
+    // Assign colors
+    for (var ci = 0; ci < sorted.length; ci++) {
+      topicColor(sorted[ci].name);
+    }
+
+    // Compute SVG height
+    var totalH = PAD_T + sorted.length * (TH_CARD + GAP) + S(20);
+    var svgW = containerW;
+
+    var svg = svgEl('svg', {
+      class: 'sankey-svg topic-preview-svg',
+      viewBox: '0 0 ' + svgW + ' ' + totalH,
+      width: '100%',
+      preserveAspectRatio: 'xMidYMin meet'
+    });
+
+    var centerX = svgW / 2 - TW / 2;
+
+    for (var i = 0; i < sorted.length; i++) {
+      var t = sorted[i];
+      var y = PAD_T + i * (TH_CARD + GAP);
+      var tc = topicColor(t.name);
+      var bg = topicBg(t.name);
+
+      var g = svgEl('g', { class: 'topic-preview-node' });
+
+      // Card background
+      g.appendChild(svgEl('rect', {
+        x: centerX, y: y, width: TW, height: TH_CARD,
+        rx: 6, ry: 6,
+        fill: bg, stroke: tc, 'stroke-width': 1, 'stroke-opacity': 0.5,
+        opacity: 0.7
+      }));
+
+      // Topic name
+      var nameText = svgText(centerX + S(10), y + S(20), truncSvg(t.name, TW - S(20), 12), {
+        fill: tc, 'font-size': '12', 'font-weight': '500'
+      });
+      g.appendChild(nameText);
+
+      // Partitions/replication info
+      var info = t.partitions + 'p / ' + t.replication_factor + 'r';
+      g.appendChild(svgText(centerX + S(10), y + S(36), info, {
+        fill: '#64748b', 'font-size': '10'
+      }));
+
+      // Placeholder connecting lines (dashed, subtle)
+      var lineY = y + TH_CARD / 2;
+      g.appendChild(svgEl('line', {
+        x1: centerX - S(40), y1: lineY,
+        x2: centerX, y2: lineY,
+        stroke: '#1e293b', 'stroke-width': 1, 'stroke-dasharray': '4,4'
+      }));
+      g.appendChild(svgEl('line', {
+        x1: centerX + TW, y1: lineY,
+        x2: centerX + TW + S(40), y2: lineY,
+        stroke: '#1e293b', 'stroke-width': 1, 'stroke-dasharray': '4,4'
+      }));
+
+      svg.appendChild(g);
+    }
+
+    wrapper.appendChild(svg);
+    return wrapper;
   }
 
   return {

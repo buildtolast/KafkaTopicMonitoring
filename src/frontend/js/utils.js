@@ -303,9 +303,22 @@ function buildLoadingScreen() {
     wrapper.appendChild(el('div', { className: 'loading-detail' }, status.detail));
   }
 
-  // Progress bar
+  // Progress bar — compute % from detail "N/M topics" if available,
+  // otherwise fall back to step/total_steps
   if (status && status.total_steps > 0) {
-    var pct = Math.round((status.step / status.total_steps) * 100);
+    var pct = 0;
+    var detailPct = parseDetailPercent(status.detail);
+    if (detailPct >= 0) {
+      // Weight: each step contributes (100 / total_steps)% — within the
+      // current step, sub-progress fills that slice proportionally
+      var stepWeight = 100 / status.total_steps;
+      var completedSteps = status.step - 1; // steps fully done
+      pct = Math.round(completedSteps * stepWeight + detailPct * stepWeight / 100);
+    } else {
+      pct = Math.round((status.step / status.total_steps) * 100);
+    }
+    pct = Math.min(pct, 100);
+
     var barOuter = el('div', { className: 'loading-bar' });
     var barInner = el('div', { className: 'loading-bar-fill' });
     barInner.style.width = pct + '%';
@@ -313,7 +326,7 @@ function buildLoadingScreen() {
     wrapper.appendChild(barOuter);
 
     var stepLabel = el('div', { className: 'loading-step' },
-      'Step ' + status.step + ' of ' + status.total_steps);
+      pct + '% \u2014 Step ' + status.step + ' of ' + status.total_steps);
     wrapper.appendChild(stepLabel);
   } else {
     // Indeterminate spinner dots when no step info available
@@ -336,4 +349,15 @@ function buildLoadingScreen() {
   }
 
   return wrapper;
+}
+
+/* Parse "42/120 topics" detail string into 0-100 percent, or -1 if unparseable */
+function parseDetailPercent(detail) {
+  if (!detail) return -1;
+  var m = detail.match(/^(\d+)\s*\/\s*(\d+)/);
+  if (!m) return -1;
+  var done = parseInt(m[1], 10);
+  var total = parseInt(m[2], 10);
+  if (total <= 0) return -1;
+  return Math.round((done / total) * 100);
 }

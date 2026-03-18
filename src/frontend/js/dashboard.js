@@ -11,6 +11,7 @@ var Dashboard = (function() {
     var edges = topology.edges || [];
     if (nodes.length === 0) {
       container.innerHTML = '';
+      // Dashboard: show loading screen (topic preview only applies to Sankey)
       container.appendChild(buildLoadingScreen());
       return;
     }

@@ -254,7 +254,11 @@ impl KafkaCollector {
     /// Returns topic metadata, consumer group details, computed lag, and
     /// per-topic throughput rates derived from watermark diffs.
     pub async fn collect(&mut self) -> Result<KafkaSnapshot> {
-        self.collect_filtered(&HashSet::new(), None::<fn(&str, u32, u32, Option<&str>)>).await
+        self.collect_filtered(
+            &HashSet::new(),
+            None::<fn(&str, u32, u32, Option<&str>)>,
+            None::<fn(&[TopicInfo])>,
+        ).await
     }
 
     /// Collect a snapshot, optionally filtering to only the specified topics.
@@ -272,13 +276,21 @@ impl KafkaCollector {
     /// If provided, `on_status` is called at each major phase so the caller
     /// can relay progress to the UI (e.g. via WebSocket).  Signature:
     /// `(message, step, total_steps, detail)`.
-    pub async fn collect_filtered<F>(
+    ///
+    /// ## Topic preview callback
+    ///
+    /// If provided, `on_topics_discovered` is called immediately after metadata
+    /// fetch + filtering with the list of discovered topics, enabling the UI
+    /// to render topic nodes before watermarks/groups are fetched.
+    pub async fn collect_filtered<F, G>(
         &mut self,
         topic_filter: &HashSet<String>,
         mut on_status: Option<F>,
+        mut on_topics_discovered: Option<G>,
     ) -> Result<KafkaSnapshot>
     where
         F: FnMut(&str, u32, u32, Option<&str>),
+        G: FnMut(&[TopicInfo]),
     {
         let poll_start = Instant::now();
         let total = 4u32; // metadata, watermarks, rates, consumer groups
@@ -293,6 +305,11 @@ impl KafkaCollector {
         // Apply topic filter if non-empty
         if !topic_filter.is_empty() {
             topics.retain(|t| topic_filter.contains(&t.name));
+        }
+
+        // Notify caller of discovered topics (for early UI rendering)
+        if let Some(ref mut cb) = on_topics_discovered {
+            cb(&topics);
         }
 
         let total_partitions: u32 = topics.iter().map(|t| t.partitions).sum();

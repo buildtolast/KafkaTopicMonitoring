@@ -76,6 +76,15 @@ var WS = (function() {
         });
         break;
 
+      case 'topic_preview':
+        // Early topic list — render topic nodes in the center column
+        // while watermarks/groups are still being fetched.
+        // Only apply if we don't have a full topology yet.
+        if (msg.topics && msg.topics.length > 0 && State.topology.nodes.length === 0) {
+          State.setTopicPreview(msg.topics);
+        }
+        break;
+
       case 'collector_warnings':
         if (msg.warnings && msg.warnings.length > 0) {
           State.setCollectorWarnings(msg.warnings);

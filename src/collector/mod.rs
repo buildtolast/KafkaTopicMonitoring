@@ -4,7 +4,7 @@ use crate::aggregator;
 use crate::api::websocket::{self, WsClients};
 use crate::config::{AppConfig, SharedSecurityConfig};
 use crate::error::KfwError;
-use crate::models::{AppMappingConfig, DashboardState, FlowDirection, NodeKind, TopologyGraph, WsMessage};
+use crate::models::{AppMappingConfig, DashboardState, FlowDirection, NodeKind, TopicInfo, TopicPreviewEntry, TopologyGraph, WsMessage};
 use admin_client::KafkaCollector;
 
 use chrono::Utc;
@@ -93,6 +93,27 @@ fn broadcast_warnings(ws_clients: &WsClients, warnings: &[String]) {
     let msg = WsMessage::CollectorWarnings {
         warnings: warnings.to_vec(),
     };
+    if let Ok(json) = serde_json::to_string(&msg) {
+        if let Ok(clients) = ws_clients.try_read() {
+            for tx in clients.iter() {
+                let _ = tx.send(json.clone());
+            }
+        }
+    }
+}
+
+/// Broadcast a topic preview to all connected WS clients so the UI can
+/// render topic nodes in the center column before watermarks are fetched.
+fn broadcast_topic_preview(ws_clients: &WsClients, topics: &[TopicInfo]) {
+    let entries: Vec<TopicPreviewEntry> = topics
+        .iter()
+        .map(|t| TopicPreviewEntry {
+            name: t.name.clone(),
+            partitions: t.partitions,
+            replication_factor: t.replication_factor,
+        })
+        .collect();
+    let msg = WsMessage::TopicPreview { topics: entries };
     if let Ok(json) = serde_json::to_string(&msg) {
         if let Ok(clients) = ws_clients.try_read() {
             for tx in clients.iter() {
@@ -312,12 +333,16 @@ pub async fn run_collector(
         let filter = topic_filter.read().await.clone();
 
         // Collect Kafka cluster state + watermark-based topic rates.
-        // Pass a status callback that broadcasts progress to all WS clients.
+        // Pass a status callback that broadcasts progress to all WS clients,
+        // and a topic-preview callback so the UI can render topic nodes early.
         let ws_ref = &ws_clients;
         let status_sender = |message: &str, step: u32, total_steps: u32, detail: Option<&str>| {
             broadcast_status(ws_ref, message, step, total_steps, detail);
         };
-        let kafka_snapshot = match kafka_collector.collect_filtered(&filter, Some(status_sender)).await {
+        let topic_preview_sender = |topics: &[TopicInfo]| {
+            broadcast_topic_preview(ws_ref, topics);
+        };
+        let kafka_snapshot = match kafka_collector.collect_filtered(&filter, Some(status_sender), Some(topic_preview_sender)).await {
             Ok(snapshot) => {
                 if consecutive_failures > 0 {
                     info!("Kafka connection restored after {} failed attempts", consecutive_failures);

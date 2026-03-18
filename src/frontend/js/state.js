@@ -71,6 +71,7 @@ var State = (function() {
     lastUpdated: null,
     collectorStatus: null, // { message, step, total_steps }
     collectorWarnings: [], // array of warning strings
+    topicPreview: null,    // early topic list before full topology
 
     /* ── Event system ── */
     on: function(event, callback) {
@@ -187,6 +188,7 @@ var State = (function() {
 
       state.topology = { nodes: nodes, edges: edges };
       state.lastUpdated = new Date();
+      state.topicPreview = null; // full topology supersedes preview
       // Clear stale selectedNode if the node was removed by merge
       if (state.selectedNode) {
         var stillExists = false;
@@ -233,6 +235,11 @@ var State = (function() {
     setCollectorWarnings: function(warnings) {
       state.collectorWarnings = warnings || [];
       state.emit('collectorWarningsChanged', warnings);
+    },
+
+    setTopicPreview: function(topics) {
+      state.topicPreview = topics;
+      state.emit('topicPreviewChanged', topics);
     },
 
     /* ── Broker & topic state ── */

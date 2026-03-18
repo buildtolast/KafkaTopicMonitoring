@@ -62,6 +62,13 @@ var App = (function() {
       }
     });
 
+    // Re-render when topic preview arrives (early topic nodes)
+    State.on('topicPreviewChanged', function() {
+      if (State.topology.nodes.length === 0) {
+        rerender(State.topology);
+      }
+    });
+
     // Update cluster badge when broker config changes (initial load + runtime)
     State.on('brokerConfigChanged', function(config) {
       if (config) {
@@ -268,22 +275,32 @@ var App = (function() {
       container.style.display = 'none';
       return;
     }
+
+    var hasData = State.topology.nodes.length > 0;
     container.style.display = 'flex';
     container.innerHTML = '';
+
     // Pulsing dot
     var dot = document.createElement('div');
     dot.className = 'collector-dot';
     container.appendChild(dot);
-    // Status text (show detail if available, else message)
-    var text = document.createElement('span');
-    text.textContent = status.detail || status.message;
-    container.appendChild(text);
-    // Step counter
-    if (status.total_steps > 0) {
-      var step = document.createElement('span');
-      step.className = 'collector-step';
-      step.textContent = status.step + '/' + status.total_steps;
-      container.appendChild(step);
+
+    if (hasData) {
+      // After first load: show only a brief label like "Polling…"
+      var text = document.createElement('span');
+      text.textContent = 'Polling\u2026';
+      container.appendChild(text);
+    } else {
+      // Initial load: show full detail + step counter
+      var text = document.createElement('span');
+      text.textContent = status.detail || status.message;
+      container.appendChild(text);
+      if (status.total_steps > 0) {
+        var step = document.createElement('span');
+        step.className = 'collector-step';
+        step.textContent = status.step + '/' + status.total_steps;
+        container.appendChild(step);
+      }
     }
   }
 

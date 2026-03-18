@@ -197,6 +197,21 @@ pub enum WsMessage {
     CollectorWarnings {
         warnings: Vec<String>,
     },
+
+    /// Early topic preview — sent after metadata fetch (before watermarks)
+    /// so the UI can draw topic nodes in the center column while the rest
+    /// of the topology is still being collected.
+    TopicPreview {
+        topics: Vec<TopicPreviewEntry>,
+    },
+}
+
+/// Lightweight topic info sent in the `TopicPreview` message.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TopicPreviewEntry {
+    pub name: String,
+    pub partitions: u32,
+    pub replication_factor: u32,
 }
 
 /// Lightweight metric update for a single node.
