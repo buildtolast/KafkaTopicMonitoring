@@ -286,9 +286,17 @@ var App = (function() {
     container.appendChild(dot);
 
     if (hasData) {
-      // After first load: show only a brief label like "Polling…"
+      // After first load: show progress % when available, else "Polling…"
+      var detailPct = parseDetailPercent(status.detail);
       var text = document.createElement('span');
-      text.textContent = 'Polling\u2026';
+      if (detailPct >= 0 && status.total_steps > 0) {
+        var stepWeight = 100 / status.total_steps;
+        var completedSteps = status.step - 1;
+        var pct = Math.min(Math.round(completedSteps * stepWeight + detailPct * stepWeight / 100), 100);
+        text.textContent = 'Polling\u2026 ' + pct + '%';
+      } else {
+        text.textContent = 'Polling\u2026';
+      }
       container.appendChild(text);
     } else {
       // Initial load: show full detail + step counter
