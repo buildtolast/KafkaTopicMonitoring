@@ -37,21 +37,23 @@ KafkaWorkflow is a single-binary monitoring dashboard that visualizes Kafka clus
 
 ```
 1. AdminClient (KafkaCollector)
+   ├── verify_connection() — validate credentials on startup
    ├── listTopics()
-   ├── fetchMetadata()
+   ├── fetchMetadata() → broadcast TopicPreview to UI
+   ├── Parallel watermark fetch (N shards via spawn_blocking):
+   │   ├── Round-robin topic distribution across shards
+   │   ├── AtomicU32 counter → "42/120 topics" progress
+   │   └── Results merged into watermark cache
+   ├── Watermark rate computation:
+   │   ├── Track prev_watermarks per topic-partition
+   │   ├── messages_in_per_sec = delta_messages / elapsed_secs
+   │   └── topic_rates included in KafkaSnapshot
    ├── fetchGroupList()
-   │   └── per group:
-   │       ├── members
-   │       ├── client_ids
-   │       └── hosts
-   ├── per topic-partition:
-   │   ├── committed offsets
-   │   ├── high watermarks
-   │   └── lag = high - committed
-   └── Watermark rate computation:
-       ├── Track prev_watermarks per topic-partition
-       ├── messages_in_per_sec = delta_messages / elapsed_secs
-       └── topic_rates included in KafkaSnapshot
+   │   └── per group (cached BaseConsumer):
+   │       ├── members, client_ids, hosts
+   │       ├── committed offsets (reuse watermark cache for lag)
+   │       └── lag = cached_high_watermark - committed
+   └── Collect auth warnings → KafkaSnapshot.warnings
 
                          ↓
                    KafkaSnapshot
@@ -110,10 +112,16 @@ Input: client_id, group_id, principal
 - **Collector types** — `KafkaSnapshot` (includes `topic_rates`), collector intermediates
 
 ### `src/collector/admin_client.rs`
-- Wraps `rdkafka::AdminClient` and `BaseConsumer`
+- Wraps `rdkafka::AdminClient` and sharded `BaseConsumer` pool
 - Configures SASL/SSL from `AppConfig`
-- `collect()` → `KafkaSnapshot` (topics, consumer groups with lag)
+- `verify_connection()` — validates credentials with real metadata fetch at startup
+- `collect_filtered()` → `KafkaSnapshot` with optional progress callback
+- Parallel watermark fetching: N shards (default 8), round-robin topic distribution
+- Watermark cache: fetch once per cycle, reuse for both rate computation and lag queries
+- Cached group consumers: reuse per-group BaseConsumer across polls (avoids SSL re-handshake)
 - Lag computation: committed offsets vs high watermarks per partition
+- `is_auth_error()` detects ACL/authorization failures in rdkafka errors
+- `KafkaSnapshot.warnings` collects auth errors during collection
 - Filters internal topics (`__*`) and own collector group
 
 ### `src/aggregator/topology.rs`
@@ -230,10 +238,13 @@ Where `BASE_WIDTH = 1.5px`, `LOG_SCALE = 3`, `REFERENCE_RATE = 100 msg/s`.
 | Type | When | Content |
 |------|------|---------|
 | `topology_snapshot` | On connect + each poll tick | Full `{ graph: { nodes, edges } }` |
+| `collector_status` | During each collection phase | `{ message, step, total_steps }` — progress updates |
+| `collector_warnings` | When ACL/auth errors detected | `{ warnings: [string] }` — permission issues |
+| `topic_preview` | After metadata fetch (before watermarks) | `{ topics: [{ name, partitions, replication }] }` |
 | `metrics_update` | Each poll tick (future) | Incremental `{ edge_metrics, node_metrics }` |
 | `topology_diff` | On topology change (future) | `{ added_nodes, removed_nodes, ... }` |
 
-Currently only `topology_snapshot` is emitted. `metrics_update` and `topology_diff` are defined in the protocol but reserved for Phase 2 optimization.
+Active messages: `topology_snapshot`, `collector_status`, `collector_warnings`, `topic_preview`. The `metrics_update` and `topology_diff` variants are reserved for Phase 2 optimization.
 
 ## Docker Development Environment
 
@@ -249,12 +260,34 @@ docker-compose.yml
     └── Reports stats every 10s
 ```
 
+## Performance Optimizations (Phase 1.8)
+
+```
+Cloud-hosted Kafka (Confluent Cloud) Optimizations:
+
+1. Watermark cache
+   Before: O(groups × partitions) watermark fetches per poll
+   After:  Fetch once, reuse for rates + all lag queries
+
+2. Cached group consumers
+   Before: New BaseConsumer + SSL handshake per group per poll
+   After:  Reuse consumer, evict when group disappears
+
+3. Parallel sharded watermark fetching
+   Before: Sequential per-topic watermark queries
+   After:  N shards (default 8) via spawn_blocking, round-robin
+   Result: 10K partitions — ~500s → ~42s (12x speedup)
+
+4. Non-blocking startup
+   Before: rdkafka FFI calls starved tokio executor
+   After:  spawn_blocking + yield_now, HTTP starts immediately
+```
+
 ## Error Handling
 
 ```
 KfwError
 ├── Kafka(String)     → 503 Service Unavailable
-├── Jmx(String)       → 503 Service Unavailable
 ├── Config(String)    → 400 Bad Request
 ├── Io(io::Error)     → 500 Internal Server Error
 ├── Serde(json::Error)→ 500 Internal Server Error

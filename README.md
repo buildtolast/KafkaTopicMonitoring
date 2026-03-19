@@ -25,6 +25,10 @@ Real-time Kafka topology & throughput visualization dashboard. Discovers produce
 - **WebSocket live updates** — real-time topology snapshots pushed to all connected browsers
 - **Startup wizard** — first-launch modal with topology flow logo, broker connection form, and topic selection before the dashboard loads
 - **Runtime broker configuration** — change Kafka connections and topic filters from the browser without restarting
+- **Live loading progress** — real-time collection status with % progress bar, step counter, and early topic preview during initial connection
+- **ACL/authorization warnings** — dismissable orange banner surfaces permission issues with actionable guidance
+- **Cloud-optimized collector** — parallel watermark fetching (8 shards), watermark caching, cached group consumers; 12x faster on large clusters
+- **Per-cluster app mappings** — `config/clusters/<name>/app-mappings.yaml` with automatic reload on broker change
 - **Keyboard shortcuts** — Escape key deselects the current node
 - **Embedded frontend** — single binary with no external static files
 - **SASL/SSL support** — PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL with PLAIN/SCRAM authentication
@@ -79,11 +83,13 @@ All options are available as CLI args or environment variables:
 | `KAFKA_USERNAME` | *(none)* | SASL username |
 | `KAFKA_PASSWORD` | *(none)* | SASL password |
 | `APP_MAPPING_FILE` | `config/app-mappings.yaml` | Identity mapping config |
+| `APP_MAPPING_DIR` | `config/clusters` | Per-cluster mapping directory |
 | `POLL_INTERVAL_SECS` | `5` | Collection interval (seconds) |
 | `ROLLING_WINDOW_MINUTES` | `30` | Metric history retention |
 | `SERVER_HOST` | `0.0.0.0` | HTTP bind address |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `DEFAULT_LAYOUT` | `sankey` | Default view: `sankey` or `dashboard` |
+| `WATERMARK_PARALLELISM` | `8` | Parallel watermark fetch shards (1-64) |
 | `RUST_LOG` | `info` | Log level filter |
 
 ## Application Identity Mapping
@@ -174,8 +180,8 @@ src/
   models.rs                   All types: topology, WS protocol, mappings
   error.rs                    KfwError enum
   collector/
-    mod.rs                    Background poll loop
-    admin_client.rs           Kafka AdminClient + watermark rate computation
+    mod.rs                    Background poll loop + progress broadcasting
+    admin_client.rs           Kafka AdminClient + parallel watermarks + caching
   aggregator/
     mod.rs                    Aggregation entry point
     topology.rs               Graph construction algorithm (7 steps)

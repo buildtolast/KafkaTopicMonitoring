@@ -1,20 +1,20 @@
 # KafkaWorkflow — Project Memory
 
 ## Project Overview
-Real-time Kafka topology & throughput visualization dashboard. Rust backend (actix-web) with embedded single-file HTML frontend. Discovers producers/consumers from Kafka AdminClient metadata, computes throughput rates from watermark diffs, resolves identities via glob-pattern mapping, renders a directed-graph topology in the browser.
+Real-time Kafka topology & throughput visualization dashboard. Rust backend (actix-web) with embedded single-file HTML frontend. Discovers producers/consumers from Kafka AdminClient metadata, computes throughput rates from watermark diffs, resolves identities via glob-pattern mapping, renders a directed-graph topology in the browser. Optimized for cloud-hosted Kafka (Confluent Cloud) with parallel watermark fetching.
 
 ## Key Files — Backend
-- `src/main.rs` — actix-web server bootstrap, routing, CORS, background collector spawn
-- `src/config.rs` — CLI args (clap) + env vars: Kafka, SASL, server, layout; validates + redacts credentials
-- `src/models.rs` — All types: TopologyGraph, nodes (App/Topic), edges (Produce/Consume), WsMessage protocol, AppMappingConfig, collector intermediates (KafkaSnapshot includes topic_rates)
+- `src/main.rs` — actix-web server bootstrap, routing, CORS, background collector spawn (HTTP starts immediately via spawn_blocking)
+- `src/config.rs` — CLI args (clap) + env vars: Kafka, SASL, server, layout, parallelism, app-mapping-dir; validates + redacts credentials
+- `src/models.rs` — All types: TopologyGraph, nodes (App/Topic), edges (Produce/Consume), WsMessage protocol (5 variants: TopologySnapshot, MetricsUpdate, TopologyDiff, CollectorStatus, CollectorWarnings, TopicPreview), AppMappingConfig, collector intermediates
 - `src/error.rs` — `KfwError` enum (6 variants) with actix ResponseError + HTTP status codes
-- `src/collector/mod.rs` — Background poll loop: AdminClient → aggregator → DashboardState → WS broadcast; topology summary export (`topology.txt`)
-- `src/collector/admin_client.rs` — KafkaCollector: metadata, consumer groups, lag computation (committed offsets vs watermarks), watermark-diff rate computation (messages_in_per_sec)
+- `src/collector/mod.rs` — Background poll loop with lazy startup, progress broadcasting, topology summary export, per-cluster app-mapping reload
+- `src/collector/admin_client.rs` — KafkaCollector: metadata, consumer groups, lag computation, watermark-diff rates, parallel sharded watermark fetching, watermark caching, cached group consumers, credential validation (`verify_connection`), progress callbacks
 - `src/aggregator/mod.rs` — Delegates to topology::build_topology()
 - `src/aggregator/topology.rs` — Graph construction (7.5 steps): topic nodes, consumer-side app discovery, produce edges, auto-detect orphan producers, app nodes, topic-rate distribution, app-rate recomputation, deterministic sorting
 - `src/aggregator/identity.rs` — 4-level resolution: explicit mappings → service prefix → group.id suffix strip → client.id → "unknown"
 - `src/api/routes.rs` — REST: GET /api/topology, /api/metrics/{app_id}, /api/health, /api/config
-- `src/api/broker.rs` — Runtime broker connection (GET/POST /api/broker), topic listing/filtering (/api/topics/*)
+- `src/api/broker.rs` — Runtime broker connection (GET/POST /api/broker), topic listing/filtering (/api/topics/*), cluster name support
 - `src/api/websocket.rs` — WS upgrade, initial snapshot, mpsc broadcast, auto-cleanup disconnected clients
 - `src/frontend/mod.rs` — `include_str!` of build.rs-assembled index.html; catch-all serve
 
@@ -23,9 +23,11 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `src/frontend/styles/` — 10 CSS files: variables, layout, topbar, cards, sankey, dashboard, panel, broker, wizard
 - `src/frontend/js/` — 10 JS files: state, utils, websocket, sankey, dashboard, panel, broker, wizard, app, init
 - Views: **Sankey flow** (3-column producers→topics→consumers, animated Bezier flows, dynamic card widths, scrollable, +/- zoom controls, SVG export button) + **Dashboard grid** (KPI cards, app/topic grids)
+- **Loading screen**: centered logo, progress bar with %, step counter, bouncing dots, inline auth warnings
+- **Topic preview**: early placeholder rendering of topic nodes during initial connection (before watermarks/groups complete)
 - **Detail panel** split into scrollable detail area (top 60%) + fixed topics list (bottom 40%)
 - **Startup wizard** (`wizard.js`/`wizard.css`): full-screen overlay on first launch, 2-step (connect → topics), skipped via `kfw_broker_config` in localStorage
-- **Broker panel** (`broker.js`/`broker.css`): gear icon in topbar, runtime broker/SASL config + topic filter
+- **Broker panel** (`broker.js`/`broker.css`): gear icon in topbar, runtime broker/SASL config + topic filter + cluster name
 
 ## Key Files — Config & Docker
 - `config/app-mappings.yaml` — Glob-pattern identity mappings for 5 apps (Order, Payment, Inventory, Notification, Analytics)
@@ -35,12 +37,12 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - `run.sh` — Launch helper: `--dev` (cargo run), `--docker` (compose up), `--full` (compose down -v + rebuild + cargo run)
 
 ## Architecture
-- **Server:** actix-web with CORS, embedded HTML frontend
-- **Collector:** Background tokio task polling Kafka AdminClient; computes throughput rates from watermark diffs between polls (no JMX/Jolokia needed)
+- **Server:** actix-web with CORS, embedded HTML frontend; HTTP starts immediately (rdkafka calls on spawn_blocking)
+- **Collector:** Background tokio task polling Kafka AdminClient; lazy startup with retry loop; computes throughput rates from watermark diffs; parallel sharded watermark fetching; watermark cache eliminates redundant broker calls; cached group consumers for SSL efficiency; credential validation on connect; live progress broadcasting via WS
 - **Aggregator:** Merges collector outputs → TopologyGraph (nodes + edges + metrics); distributes topic-level rates to edges; deterministic node/edge sorting
-- **Identity:** Glob-pattern app-mappings.yaml → resolve client.id/group.id → human-readable app names; service prefix auto-grouping
-- **Real-time:** WebSocket broadcast via mpsc channels, topology_snapshot on connect + each tick
-- **Shared state:** `Arc<RwLock<DashboardState>>` for topology, `WsClients` for WS connections, `Arc<RwLock<String>>` for brokers, `SharedSecurityConfig` + `SharedTopicFilter` + `CollectorGeneration` for runtime broker changes
+- **Identity:** Per-cluster app-mappings (`config/clusters/<name>/app-mappings.yaml`) with global fallback; glob-pattern matching → resolve client.id/group.id → human-readable names; service prefix auto-grouping
+- **Real-time:** WebSocket broadcast via mpsc channels; topology_snapshot, collector_status, collector_warnings, topic_preview messages
+- **Shared state:** `Arc<RwLock<DashboardState>>` for topology, `WsClients` for WS connections, `Arc<RwLock<String>>` for brokers, `SharedSecurityConfig` + `SharedTopicFilter` + `CollectorGeneration` + `SharedClusterName` for runtime config
 - **Frontend:** Modular source files assembled by build.rs → compile-time embedded via include_str!
 
 ## Rate Computation
@@ -53,8 +55,8 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 
 ## Config (CLI/Env)
 `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_SECURITY_PROTOCOL`, `KAFKA_SASL_MECHANISM`,
-`KAFKA_USERNAME`, `KAFKA_PASSWORD`, `APP_MAPPING_FILE`, `POLL_INTERVAL_SECS`, `ROLLING_WINDOW_MINUTES`,
-`SERVER_HOST`, `SERVER_PORT`, `DEFAULT_LAYOUT`, `RUST_LOG`
+`KAFKA_USERNAME`, `KAFKA_PASSWORD`, `APP_MAPPING_FILE`, `APP_MAPPING_DIR`, `POLL_INTERVAL_SECS`, `ROLLING_WINDOW_MINUTES`,
+`SERVER_HOST`, `SERVER_PORT`, `DEFAULT_LAYOUT`, `WATERMARK_PARALLELISM`, `RUST_LOG`
 
 ## Build & Test
 - `cargo build` / `cargo run` — Build and run locally (connects to localhost:9092)
@@ -91,12 +93,30 @@ Real-time Kafka topology & throughput visualization dashboard. Rust backend (act
 - Credential redaction in Debug impl and safe_subset() API
 - Frontend sparklines use random placeholder data (not connected to real historical metrics)
 - `run.sh --full` uses `docker compose down -v` to clear all Kafka topics/data before restart
+- Parallel watermark fetching: `WATERMARK_PARALLELISM` shards (default 8), round-robin topic distribution, AtomicU32 progress counter
+- Watermark cache: fetch once per cycle, reuse for rate computation + all consumer-group lag queries
+- Cached group consumers: reuse per-group BaseConsumer across polls, evict when groups disappear
+- `verify_connection()` validates credentials at startup with metadata fetch
+- Lazy collector startup: retry loop with status broadcasts, HTTP server starts immediately
+- `spawn_blocking` for rdkafka FFI calls to avoid starving tokio executor
+- Per-cluster app-mappings: `config/clusters/<name>/app-mappings.yaml`, reloads on broker change
+- `SharedClusterName` for runtime cluster name, displayed in topbar badge
+- Loading screen with progress bar (%): step-weighted progress with sub-step detail parsing
+- Topic preview: early placeholder rendering after metadata fetch (before watermarks/groups complete)
+- Topbar shows "Polling… 42%" during subsequent poll cycles
+- ACL/authorization error detection: `is_auth_error()`, warnings broadcast as `CollectorWarnings`
 
 ## Recent Changes
-- **0b6e695** — Remove canvas topic legend; split panel into detail area (60%) + fixed topics list (40%)
-- **5a9e5e0** — Dynamic Sankey card widths based on text content (measureTextW, per-column min/max)
-- **2a8c0a1** — Client-side SVG export button (replaces backend auto-export)
-- **b38707d** — Fix innerHTML accumulation freeze, stale selectedNode after merge
+- **06aee48** — Show watermark progress % in topbar during subsequent polls
+- **7492416** — Loading UX: % progress bar, topic preview placeholders, subtle topbar during polls
+- **3220447** — Fix UI launch delay: move blocking rdkafka calls to spawn_blocking
+- **93ae8b8** — Phase 1.8: Live collector progress, credential validation, per-cluster app mappings
+- **36e35e5** — Parallel watermark fetching with sharded BaseConsumer pool (12x speedup)
+- **7bb7afd** — Surface Kafka ACL/authorization errors as UI warning banner
+- **e42898f** — Add live collector status progress to UI during initial connection
+- **247ad8c** — Optimize collector for cloud-hosted Kafka (watermark cache, cached consumers)
+- **ab0f6cf** — Tune rdkafka timeouts for Confluent Cloud SSL reliability
+- **7ca417a** — Upgrade rdkafka 0.36 → 0.39 to fix null-pointer UB
 
 ## Documentation Files
 - `SPEC.md` — Full specification with data model, UI interactions, phased delivery

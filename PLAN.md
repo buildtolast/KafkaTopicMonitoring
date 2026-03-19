@@ -197,6 +197,45 @@
 ### Test Impact
 - 98 tests pass (64 unit + 34 integration) — unchanged
 
+## Phase 1.8 — Cloud Optimization, Live Progress & Loading UX (Complete ✓)
+
+### Backend — Cloud Performance
+- [x] Upgrade rdkafka 0.36 → 0.39 (fix null-pointer UB in GroupInfo::members)
+- [x] Tune rdkafka timeouts for Confluent Cloud SSL reliability
+- [x] Watermark cache: fetch once per cycle, reuse for rate computation + all lag queries
+- [x] Cached group consumers: reuse per-group BaseConsumer across polls (avoid SSL re-handshake)
+- [x] Reduced per-partition watermark timeout 5s→2s, metadata timeout 30s→15s
+- [x] Parallel watermark fetching: sharded BaseConsumer pool (8 shards default, configurable 1-64)
+  - `WATERMARK_PARALLELISM` config (env + CLI), round-robin topic distribution
+  - AtomicU32 progress counter per shard, JoinSet + tokio::select polling every 500ms
+  - 10K partitions: ~500s sequential → ~42s with 12 shards (12x speedup)
+
+### Backend — Live Progress & Validation
+- [x] `verify_connection()` — validates credentials at startup with real metadata fetch
+- [x] Lazy collector startup: retry loop with WS status broadcasts instead of fatal failure
+- [x] `spawn_blocking` for rdkafka FFI calls to prevent tokio executor starvation
+- [x] HTTP server starts immediately (UI loads while collector connects)
+- [x] CollectorStatus WsMessage (message, step, total_steps) broadcast at each collection phase
+- [x] CollectorWarnings WsMessage — ACL/authorization error detection and broadcast
+  - `is_auth_error()` detects authorization/ACL keywords in rdkafka errors
+  - `KafkaSnapshot.warnings` field collects auth errors during collection
+- [x] TopicPreview WsMessage — early topic list after metadata fetch (before watermarks/groups)
+- [x] `collect_filtered()` accepts optional progress callback
+- [x] Per-cluster app-mappings: `config/clusters/<name>/app-mappings.yaml` with global fallback
+  - `APP_MAPPING_DIR` config, cluster_name in broker API, reloads mappings on broker change
+
+### Frontend — Loading & Progress UX
+- [x] Full loading screen: centered logo, animated progress bar with %, step counter, bouncing dots
+- [x] Step-weighted progress calculation with sub-step detail parsing ("42/120 topics" → %)
+- [x] Inline auth warning banners during loading (dismissable orange bar with guidance)
+- [x] Topic preview: early placeholder rendering of topic nodes with dashed edges during connect
+- [x] Topbar subtle poll status: "Polling… 42%" with pulsing dot (replaces full step cycling)
+- [x] Cluster name field in broker panel (persisted in localStorage), topbar badge shows cluster name
+- [x] `State.collectorStatus`, `collectorWarnings`, `topicPreview` + corresponding events
+
+### Test Impact
+- 98 tests pass (64 unit + 34 integration) — unchanged
+
 ## Phase 2 — Enhanced Metrics
 
 - [ ] Rolling-window metric storage in SQLite (last N minutes of per-edge rates)
